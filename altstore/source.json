@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.5.0",
+          "buildVersion": "7",
+          "date": "2026-12-11",
+          "localizedDescription": "**Projects home screen**\n\n- A new home screen lists all your projects, each with a thumbnail, length, size and when you last edited it. Tap **New Project** to start another.\n- Tap the grid button at the top left of the editor, or the project name → Back to Projects, to save and go back to the list.\n- Each project reopens where you left off, with the same playhead, timeline zoom and export settings.\n- Press and hold a project to rename, duplicate or delete it. You can also rename it by tapping its name in the editor.\n- Your existing project moves into the list as \"My Project\".\n- Media is shared between projects and only deleted once no project uses it.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.5.0/VertVid-1.5.0.ipa",
+          "size": 4550544,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.4.0",
           "buildVersion": "6",
           "date": "2026-12-11",
@@ -85,6 +94,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.5.0",
+      "identifier": "release-1.5.0",
+      "caption": "Projects home screen**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.5.0"
+    },
     {
       "title": "Vertical Video Editor 1.4.0",
       "identifier": "release-1.4.0",
