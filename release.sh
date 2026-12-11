@@ -14,4 +14,6 @@ python3 altstore/update_source.py "$ver" "$build" "$ipa" "$notes"
 git add altstore/source.json
 git commit -q -m "AltStore source: $ver"
 git push -q
+# Refresh the combined "shotnine" source (github.com/shotnine/altstore) right away.
+gh workflow run merge.yml -R shotnine/altstore || echo "Combined source will update within the hour."
 echo "Released $ver. Source: https://raw.githubusercontent.com/shotnine/vertvid/main/altstore/source.json"

@@ -22,11 +22,13 @@ Everything runs on the phone with AVFoundation. There are no accounts, ads or tr
 
 ## Install
 
-Add the AltStore / SideStore source:
+Add the AltStore / SideStore source (the shotnine source, with all of shotnine's apps):
 
 ```
-https://raw.githubusercontent.com/shotnine/vertvid/main/altstore/source.json
+https://raw.githubusercontent.com/shotnine/altstore/main/source.json
 ```
+
+For this app on its own: `https://raw.githubusercontent.com/shotnine/vertvid/main/altstore/source.json`.
 
 Or download the IPA from [Releases](https://github.com/shotnine/vertvid/releases) and sideload it.
 
