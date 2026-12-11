@@ -59,7 +59,7 @@ struct ContentView: View {
                 ExportView(project: project)
             }
             .sheet(isPresented: $showShape) {
-                ShapeSheet(project: project).presentationDetents([.height(330), .medium])
+                ShapeSheet(project: project).presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showReorder) {
                 ReorderSheet(project: project)
@@ -86,6 +86,9 @@ struct ContentView: View {
                 Color.black
                 PlayerSurface(player: preview.player)
                     .aspectRatio(small.w / small.h, contentMode: .fit)
+                if let i = project.selectedIndex {
+                    PositionOverlay(project: project, preview: preview, index: i, canvas: canvas)
+                }
                 if let failed = preview.failed {
                     Text(failed).font(.footnote).foregroundStyle(.white.opacity(0.8)).padding()
                 }
@@ -102,7 +105,10 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { preview.togglePlay() }
-            .task(id: PreviewKey(edit: project.edit, canvas: canvas, seek: .keep)) {
+            .onChange(of: project.edit) { _, edit in
+                preview.applyLayout(edit, canvas: small)
+            }
+            .task(id: PreviewKey(edit: project.edit.structural, canvas: canvas, seek: .keep)) {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled else { return }
                 await preview.rebuild(project.edit, canvas: small, seek: .keep)
@@ -208,11 +214,21 @@ struct ContentView: View {
                       tint: clip.muted ? .orange : nil)
         }
         .disabled(!clip.hasAudio)
-        Tool(clip.layout.mode == .fit ? "Fit" : "Fill", clip.layout.mode == .fit ? "rectangle.inset.filled" : "crop") {
-            var l = project.edit.clips[i].layout
-            l.mode = l.mode == .fit ? .fill : .fit
-            l.offsetX = 0; l.offsetY = 0
-            project.edit.clips[i].layout = l
+        Menu {
+            Button { project.edit.clips[i].layout.resetFraming() } label: {
+                Label("Auto: best fit, centred", systemImage: "wand.and.stars")
+            }
+            Button { setMode(i, .fit) } label: { Label("Fit: show everything", systemImage: "rectangle.inset.filled") }
+            Button { setMode(i, .fill) } label: { Label("Fill: crop to the frame", systemImage: "crop") }
+            Divider()
+            Button {
+                project.edit.clips[i].layout.offsetX = 0
+                project.edit.clips[i].layout.offsetY = 0
+            } label: { Label("Centre", systemImage: "align.horizontal.center") }
+        } label: {
+            let mode = clip.effectiveLayout(project.edit.canvas(.source)).mode
+            ToolLabel(title: clip.layout.auto ? "Auto" : (mode == .fit ? "Fit" : "Fill"),
+                      icon: clip.layout.auto ? "wand.and.stars" : (mode == .fit ? "rectangle.inset.filled" : "crop"))
         }
         Tool("Rotate", "rotate.right") {
             project.edit.clips[i].layout.quarterTurns = (clip.layout.quarterTurns + 1) % 4
@@ -222,6 +238,12 @@ struct ContentView: View {
             project.remove(clip)
             preview.time = min(preview.time, project.edit.totalDuration)
         }
+    }
+
+    private func setMode(_ i: Int, _ mode: FitMode) {
+        var l = project.edit.clips[i].layout
+        l.auto = false; l.mode = mode; l.zoom = 1; l.offsetX = 0; l.offsetY = 0
+        project.edit.clips[i].layout = l
     }
 
     private func split() {
@@ -347,6 +369,9 @@ func formatClock(_ s: Double) -> String {
 struct ShapeSheet: View {
     @ObservedObject var project: Project
     @Environment(\.dismiss) private var dismiss
+    @State private var customW = ""
+    @State private var customH = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
         NavigationStack {
@@ -357,28 +382,84 @@ struct ShapeSheet: View {
                             ForEach(AspectChoice.presets, id: \.self) { choice in
                                 AspectChip(choice: choice, reference: project.edit.reference,
                                            selected: project.edit.aspect == choice) {
-                                    project.edit.aspect = choice
+                                    project.setAspect(choice)
                                 }
                             }
                         }
                         .padding(.vertical, 4)
                     }
+                } header: {
+                    Text("Shape")
                 } footer: {
                     let c = project.edit.canvas(.source)
-                    Text(project.edit.aspect == .original
-                         ? "Original keeps the first clip's exact shape and size (\(Int(c.w))×\(Int(c.h)))."
-                         : "\(Int(c.w))×\(Int(c.h)). Clips with a different shape get bars, or set them to Fill to crop.")
+                    switch project.edit.aspect {
+                    case .original: Text("Keeps the first clip's exact shape and size (\(Int(c.w))×\(Int(c.h))). Pick the export resolution when exporting.")
+                    case .ratio: Text("\(Int(c.w))×\(Int(c.h)) at source resolution. Pick the export resolution when exporting.")
+                    case .exact: Text("Exact size: \(Int(c.w))×\(Int(c.h)).")
+                    }
                 }
+
                 Section {
+                    ForEach(Array(AspectChoice.exactPresets.enumerated()), id: \.offset) { _, preset in
+                        Button { project.setAspect(preset.choice) } label: {
+                            HStack {
+                                Text(preset.label).foregroundStyle(.primary)
+                                Spacer()
+                                Text(preset.choice.label).foregroundStyle(.secondary).monospacedDigit()
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    .opacity(project.edit.aspect == preset.choice ? 1 : 0)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Exact size")
+                } footer: {
+                    Text("App Store sizes also set H.264, 30 fps and a sound track, which App Store Connect requires. App previews must be 15–30 seconds long.")
+                }
+
+                Section("Custom size") {
+                    HStack {
+                        TextField("Width", text: $customW).keyboardType(.numberPad).focused($typing)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            swap(&customW, &customH)
+                        } label: { Image(systemName: "arrow.left.arrow.right") }
+                            .buttonStyle(.borderless)
+                        TextField("Height", text: $customH).keyboardType(.numberPad).focused($typing)
+                            .multilineTextAlignment(.center)
+                        Button("Use") {
+                            typing = false
+                            if let w = Int(customW), let h = Int(customH) {
+                                let ew = min(max(w, 16), 4096) / 2 * 2, eh = min(max(h, 16), 4096) / 2 * 2
+                                customW = "\(ew)"; customH = "\(eh)"
+                                project.setAspect(.exact(ew, eh))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(Int(customW) == nil || Int(customH) == nil)
+                    }
+                    .font(.body.monospacedDigit())
+                }
+
+                Section {
+                    Button { project.autoFitAll() } label: { Label("Auto-fit all clips (best fit, centred)", systemImage: "wand.and.stars") }
                     Button { project.setModeForAll(.fit) } label: { Label("Fit all clips (show everything)", systemImage: "rectangle.inset.filled") }
-                    Button { project.setModeForAll(.fill) } label: { Label("Fill all clips (crop to the shape)", systemImage: "crop") }
+                    Button { project.setModeForAll(.fill) } label: { Label("Fill all clips (crop to the frame)", systemImage: "crop") }
                     ColorPicker("Bar colour", selection: Binding(get: { project.backgroundColor },
                                                                  set: { project.backgroundColor = $0 }), supportsOpacity: false)
+                } header: {
+                    Text("Clips")
+                } footer: {
+                    Text("To place one clip by hand, select it on the timeline, then drag and pinch it in the preview.")
                 }
             }
-            .navigationTitle("Shape")
+            .navigationTitle("Shape & Size")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onAppear {
+                let c = project.edit.canvas(.source)
+                customW = "\(Int(c.w))"; customH = "\(Int(c.h))"
+            }
         }
     }
 }
@@ -453,7 +534,7 @@ struct AspectChip: View {
         let shape: Size2 = {
             switch choice {
             case .original: return reference
-            case let .ratio(w, h): return Size2(Double(w), Double(h))
+            case let .ratio(w, h), let .exact(w, h): return Size2(Double(w), Double(h))
             }
         }()
         let box = 26.0

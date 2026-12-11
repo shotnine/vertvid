@@ -8,7 +8,25 @@ struct Composed {
     let composition: AVMutableComposition
     let videoComposition: AVMutableVideoComposition
     let audioMix: AVMutableAudioMix?
+    let videoTrack: AVMutableCompositionTrack
+    /// Where each clip sits in the composition, in order.
+    let placed: [(id: UUID, range: CMTimeRange)]
     var duration: CMTime { composition.duration }
+
+    /// A new video composition with only the framing (and bar colour) changed, for instant preview while
+    /// dragging. Nil when the clips themselves changed and a full rebuild is needed.
+    func relayout(_ edit: EditSettings, canvas: Size2) -> AVVideoComposition? {
+        let clips = edit.clips.filter { $0.trimmedDuration > 0.05 }
+        guard clips.map(\.id) == placed.map(\.id),
+              let vc = videoComposition.mutableCopy() as? AVMutableVideoComposition else { return nil }
+        vc.instructions = zip(clips, placed).map { clip, p in
+            Composer.instruction(for: clip, range: p.range, track: videoTrack, edit: edit, canvas: canvas)
+        }
+        if let last = vc.instructions.last as? AVMutableVideoCompositionInstruction, duration > last.timeRange.end {
+            last.timeRange = CMTimeRange(start: last.timeRange.start, end: duration)
+        }
+        return vc
+    }
 
     func playerItem() -> AVPlayerItem {
         let item = AVPlayerItem(asset: composition)
@@ -35,6 +53,7 @@ enum Composer {
         let audio = wantsAudio ? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) : nil
 
         var instructions: [AVMutableVideoCompositionInstruction] = []
+        var placed: [(id: UUID, range: CMTimeRange)] = []
         var cursor = CMTime.zero
         let audioParams = audio.map { AVMutableAudioMixInputParameters(track: $0) }
 
@@ -71,18 +90,19 @@ enum Composer {
                 comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
             }
 
-            let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = CMTimeRange(start: cursor, duration: length)
-            instruction.backgroundColor = edit.background
-            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
-            let t = Layout.transform(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
-            layer.setTransform(t.cg, at: cursor)
-            instruction.layerInstructions = [layer]
-            instructions.append(instruction)
+            let slot = CMTimeRange(start: cursor, duration: length)
+            instructions.append(instruction(for: clip, range: slot, track: video, edit: edit, canvas: canvas))
+            placed.append((clip.id, slot))
 
             cursor = cursor + length
         }
         guard !instructions.isEmpty else { throw ClipError.noClips }
+
+        // App Store Connect rejects previews without an audio track, so add silence when there's none.
+        if edit.silentAudio, audio == nil,
+           let silent = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            try await fillWithSilence(silent, duration: comp.duration)
+        }
 
         // Instructions must cover the whole composition with no gaps; stretch the last one to the real end.
         if let last = instructions.last, comp.duration > last.timeRange.end {
@@ -102,7 +122,48 @@ enum Composer {
             mix = AVMutableAudioMix()
             mix?.inputParameters = [audioParams]
         }
-        return Composed(composition: comp, videoComposition: vc, audioMix: mix)
+        return Composed(composition: comp, videoComposition: vc, audioMix: mix, videoTrack: video, placed: placed)
+    }
+
+    static func instruction(for clip: Clip, range: CMTimeRange, track: AVCompositionTrack, edit: EditSettings,
+                            canvas: Size2) -> AVMutableVideoCompositionInstruction {
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = range
+        instruction.backgroundColor = edit.background
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        let t = Layout.transform(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
+        layer.setTransform(t.cg, at: range.start)
+        instruction.layerInstructions = [layer]
+        return instruction
+    }
+
+    /// Ten seconds of silent stereo audio, written once.
+    private static let silenceURL: URL? = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence.caf")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100,
+                                       AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16,
+                                       AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+        guard let file = try? AVAudioFile(forWriting: url, settings: settings),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 441_000) else { return nil }
+        buffer.frameLength = 441_000
+        if let data = buffer.floatChannelData {
+            for ch in 0..<Int(buffer.format.channelCount) { data[ch].update(repeating: 0, count: 441_000) }
+        }
+        do { try file.write(from: buffer) } catch { return nil }
+        return url
+    }()
+
+    private static func fillWithSilence(_ track: AVMutableCompositionTrack, duration: CMTime) async throws {
+        guard let url = silenceURL,
+              let src = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first else { return }
+        let chunk = try await src.load(.timeRange).duration
+        var t = CMTime.zero
+        while t < duration {
+            let len = min(chunk, duration - t)
+            try track.insertTimeRange(CMTimeRange(start: .zero, duration: len), of: src, at: t)
+            t = t + len
+        }
     }
 }
 

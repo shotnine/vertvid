@@ -53,31 +53,56 @@ do {
     let w = 1080.0 * 1080 / 1920
     check(near(b.1, 0) && near(b.3, 1080) && near(b.0, (1920 - w) / 2) && near(b.2, (1920 + w) / 2), "portrait in 16:9 fit is pillarboxed: \(b)")
 
-    var fill = ClipLayout(); fill.mode = .fill
+    var fill = ClipLayout(); fill.auto = false; fill.mode = .fill
     let bf = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
     check(near(bf.0, 0) && near(bf.2, 1920) && near((bf.1 + bf.3) / 2, 540), "fill covers the width, centred vertically: \(bf)")
 
-    fill.offsetY = -1
+    let scaled = Layout.scaledSize(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas)
+    fill.offsetY = Layout.offset(aligning: .top, scaled: scaled, canvas: canvas)
     let top = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
-    check(near(top.1, 0), "fill with offsetY -1 shows the top: \(top)")
-    var fitLeft = ClipLayout(); fitLeft.offsetX = -1
-    let fl = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fitLeft, canvas: canvas))
-    check(near(fl.0, 0), "fit with offsetX -1 sits at the left: \(fl)")
-    fill.offsetY = 1
+    check(near(top.1, 0), "fill aligned to top shows the top: \(top)")
+    fill.offsetY = Layout.offset(aligning: .bottom, scaled: scaled, canvas: canvas)
     let bottom = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
-    check(near(bottom.3, 1080), "fill with offsetY 1 shows the bottom: \(bottom)")
+    check(near(bottom.3, 1080), "fill aligned to bottom shows the bottom: \(bottom)")
+
+    var fit = ClipLayout(); fit.auto = false
+    let fitScaled = Layout.scaledSize(natural: camNatural, preferred: camRot, layout: fit, canvas: canvas)
+    fit.offsetX = Layout.offset(aligning: .left, scaled: fitScaled, canvas: canvas)
+    let fl = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fit, canvas: canvas))
+    check(near(fl.0, 0), "fit aligned left sits at the left: \(fl)")
+    fit.offsetX = Layout.offset(aligning: .right, scaled: fitScaled, canvas: canvas)
+    let fr = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fit, canvas: canvas))
+    check(near(fr.2, 1920), "fit aligned right sits at the right: \(fr)")
+
+    var free = ClipLayout(); free.auto = false; free.offsetX = 0.25
+    let fx = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: free, canvas: canvas))
+    check(near((fx.0 + fx.2) / 2, 960 + 480), "offset 0.25 moves a quarter of the canvas: \(fx)")
 }
 
-// Screen recording into its own original canvas: fills it (tiny scale from 1179 → 1180).
+// Auto picks fill for near-matching shapes, fit otherwise.
 do {
-    let t = Layout.transform(natural: screen, preferred: .identity, layout: ClipLayout(), canvas: orig)
+    let appStore = Canvas.size(aspect: .exact(886, 1920), reference: screen, resolution: .p2160)
+    check(appStore == Size2(886, 1920), "exact size ignores resolution: \(appStore)")
+    check(Layout.bestMode(screen, canvas: appStore) == .fill, "screen recording fills the App Store 886×1920 frame")
+    check(Layout.fillCrop(screen, canvas: appStore) < 0.001, "…cropping almost nothing (\(Layout.fillCrop(screen, canvas: appStore)))")
+    let b = box(screen, Layout.transform(natural: screen, preferred: .identity, layout: ClipLayout(), canvas: appStore))
+    check(b.0 <= 0.01 && b.1 <= 0.01 && b.2 >= 885.99 && b.3 >= 1919.99, "auto covers the whole App Store frame: \(b)")
+    check(Layout.bestMode(screen, canvas: Size2(1080, 1920)) == .fit, "screen recording fits (bars) in 9:16, which would crop 18%")
+    check(Layout.bestMode(Size2(1080, 1920), canvas: Size2(1920, 1080)) == .fit, "portrait into landscape fits")
+    check(AspectChoice.exact(1920, 886).isAppStorePreview && !AspectChoice.exact(1080, 1080).isAppStorePreview, "App Store sizes recognised")
+}
+
+// Screen recording into its own original canvas, fitted: fills it (tiny scale from 1179 → 1180).
+do {
+    var l = ClipLayout(); l.auto = false
+    let t = Layout.transform(natural: screen, preferred: .identity, layout: l, canvas: orig)
     let b = box(screen, t)
     check(near(b.1, 0) && near(b.3, 2556) && b.0 >= -0.01 && b.2 <= 1180.01, "screen recording on its original canvas: \(b)")
 }
 
 // Rotation and flip stay inside the canvas.
 do {
-    var l = ClipLayout(); l.quarterTurns = 1; l.flipped = true
+    var l = ClipLayout(); l.auto = false; l.quarterTurns = 1; l.flipped = true
     let canvas = Size2(1920, 1080)
     let b = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: l, canvas: canvas))
     check(near(b.0, 0) && near(b.1, 0) && near(b.2, 1920) && near(b.3, 1080), "rotated portrait clip fills 16:9: \(b)")
@@ -89,7 +114,7 @@ do {
 
 // Zoom 2 on a fit clip doubles its size around the centre.
 do {
-    var l = ClipLayout(); l.zoom = 2
+    var l = ClipLayout(); l.auto = false; l.zoom = 2
     let b = box(screen, Layout.transform(natural: screen, preferred: .identity, layout: l, canvas: Size2(1920, 1080)))
     check(near(b.3 - b.1, 2160) && near((b.0 + b.2) / 2, 960) && near((b.1 + b.3) / 2, 540), "zoom 2 doubles around the centre: \(b)")
 }

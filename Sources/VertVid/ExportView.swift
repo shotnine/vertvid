@@ -32,8 +32,12 @@ struct ExportView: View {
                     row("Size", "\(Int(canvas.w))×\(Int(canvas.h)) (\(project.edit.aspect.label))")
                     row("Length", formatTime(project.edit.totalDuration))
                     row("Sound", soundSummary)
-                    Picker("Resolution", selection: $project.resolution) {
-                        ForEach(Resolution.allCases, id: \.self) { Text($0.label).tag($0) }
+                    if case .exact = project.edit.aspect {
+                        row("Resolution", "Exact size")
+                    } else {
+                        Picker("Resolution", selection: $project.resolution) {
+                            ForEach(Resolution.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
                     }
                     Picker("Format", selection: $project.codec) {
                         ForEach(Codec.allCases) { Text($0.label).tag($0) }
@@ -43,8 +47,31 @@ struct ExportView: View {
                             Text(choice == .auto ? "Auto (\(project.edit.autoFrameRate) fps)" : choice.label).tag(choice)
                         }
                     }
+                    Toggle("Silent sound track if no audio", isOn: $project.edit.silentAudio)
                 }
                 .disabled(busy)
+
+                if project.edit.aspect.isAppStorePreview {
+                    Section {
+                        check("Size \(Int(canvas.w))×\(Int(canvas.h))", ok: true)
+                        check("H.264", ok: project.codec == .h264)
+                        check("30 fps or less", ok: fps <= 30)
+                        check("15–30 seconds (now \(formatTime(project.edit.totalDuration)))",
+                              ok: (15...30).contains(project.edit.totalDuration))
+                        check("Has a sound track", ok: hasSoundTrack)
+                        if !appStoreReady {
+                            Button("Fix format settings") {
+                                project.codec = .h264
+                                project.frameRate = .fps30
+                                project.edit.silentAudio = true
+                            }
+                        }
+                    } header: {
+                        Text("App Store preview")
+                    } footer: {
+                        Text("Trim or speed up clips on the timeline to get the length between 15 and 30 seconds.")
+                    }
+                }
 
                 Section {
                     switch phase {
@@ -83,8 +110,23 @@ struct ExportView: View {
         }
     }
 
+    private var hasSoundTrack: Bool {
+        project.edit.silentAudio || (!project.edit.removeAudio && project.edit.clips.contains { $0.hasAudio && !$0.muted })
+    }
+
+    private var appStoreReady: Bool { project.codec == .h264 && fps <= 30 && hasSoundTrack }
+
+    private func check(_ text: String, ok: Bool) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(ok ? .green : .orange)
+        }
+    }
+
     private var soundSummary: String {
-        if project.edit.removeAudio { return "Removed" }
+        if project.edit.removeAudio { return project.edit.silentAudio ? "Silent track" : "Removed" }
         let withSound = project.edit.clips.filter { $0.hasAudio && !$0.muted }.count
         if withSound == 0 { return "None" }
         if withSound == project.edit.clips.count { return "On" }

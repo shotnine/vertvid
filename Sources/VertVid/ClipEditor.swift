@@ -106,19 +106,41 @@ struct ClipEditor: View {
             }
 
             Section {
-                Picker("Framing", selection: Binding(get: { clip.layout.mode }, set: { mode in
-                    project.edit.clips[i].layout.mode = mode
-                    project.edit.clips[i].layout.offsetX = 0
-                    project.edit.clips[i].layout.offsetY = 0
+                Picker("Framing", selection: Binding(get: { clip.layout.auto ? 0 : (clip.layout.mode == .fit ? 1 : 2) },
+                                                     set: { choice in
+                    var l = project.edit.clips[i].layout
+                    if choice == 0 { l.resetFraming() } else {
+                        l.auto = false; l.mode = choice == 1 ? .fit : .fill; l.zoom = 1; l.offsetX = 0; l.offsetY = 0
+                    }
+                    project.edit.clips[i].layout = l
                     seek = .keep
                 })) {
-                    ForEach(FitMode.allCases, id: \.self) { Text($0 == .fit ? "Fit (show all)" : "Fill (crop)").tag($0) }
+                    Text("Auto").tag(0)
+                    Text("Fit").tag(1)
+                    Text("Fill").tag(2)
                 }
                 .pickerStyle(.segmented)
 
-                layoutSlider("Zoom", value: \.zoom, range: 1...4, i: i, format: { String(format: "%.2f×", $0) })
-                layoutSlider("Left ↔ Right", value: \.offsetX, range: -1...1, i: i, format: { String(format: "%+.0f%%", $0 * 100) })
-                layoutSlider("Up ↕ Down", value: \.offsetY, range: -1...1, i: i, format: { String(format: "%+.0f%%", $0 * 100) })
+                if clip.layout.auto {
+                    let mode = clip.effectiveLayout(canvas).mode
+                    Text(mode == .fill ? "Auto: fills the frame (crops \(cropPercent(clip, canvas)))." :
+                            "Auto: fits inside the frame with bars (filling would crop \(cropPercent(clip, canvas))).")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+
+                layoutSlider("Zoom", value: \.zoom, range: 0.2...5, i: i, canvas: canvas, format: { String(format: "%.2f×", $0) })
+                layoutSlider("Horizontal", value: \.offsetX, range: -1...1, i: i, canvas: canvas, format: { String(format: "%+.0f%%", $0 * 100) })
+                layoutSlider("Vertical", value: \.offsetY, range: -1...1, i: i, canvas: canvas, format: { String(format: "%+.0f%%", $0 * 100) })
+
+                HStack(alignment: .center, spacing: 14) {
+                    alignPad(i, canvas: canvas)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Snap to position").font(.subheadline)
+                        Text("Line the picture up with an edge, a corner or the centre. You can also drag and pinch the picture in the main preview.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
 
                 HStack(spacing: 10) {
                     Button { change(i) { $0.quarterTurns = ($0.quarterTurns + 3) % 4 } } label: {
@@ -139,7 +161,7 @@ struct ClipEditor: View {
             } header: {
                 Text("Framing")
             } footer: {
-                Text("Fit shows the whole picture with bars around it. Fill covers the whole frame and crops the rest. Use Left/Right and Up/Down to choose which part shows.")
+                Text("Auto picks the best fit for the frame and centres it. Fit shows the whole picture with bars. Fill covers the frame and crops the rest. Reset goes back to Auto.")
             }
         }
     }
@@ -149,9 +171,50 @@ struct ClipEditor: View {
         seek = .keep
     }
 
+    private func cropPercent(_ clip: Clip, _ canvas: Size2) -> String {
+        let crop = Layout.fillCrop(clip.displaySize, canvas: canvas)
+        return crop < 0.005 ? "almost nothing" : "\(Int((crop * 100).rounded()))%"
+    }
+
+    /// 3×3 pad: tap to line the picture up with that edge, corner or the centre.
+    private func alignPad(_ i: Int, canvas: Size2) -> some View {
+        let edges: [[(AlignEdge, AlignEdge)]] = [
+            [(.left, .top), (.centerX, .top), (.right, .top)],
+            [(.left, .centerY), (.centerX, .centerY), (.right, .centerY)],
+            [(.left, .bottom), (.centerX, .bottom), (.right, .bottom)],
+        ]
+        let clip = project.edit.clips[i]
+        let l = clip.effectiveLayout(canvas)
+        let scaled = clip.scaledSize(canvas)
+        return Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+            ForEach(0..<3, id: \.self) { r in
+                GridRow {
+                    ForEach(0..<3, id: \.self) { c in
+                        let (ex, ey) = edges[r][c]
+                        let ox = Layout.offset(aligning: ex, scaled: scaled, canvas: canvas)
+                        let oy = Layout.offset(aligning: ey, scaled: scaled, canvas: canvas)
+                        let on = abs(l.offsetX - ox) < 0.002 && abs(l.offsetY - oy) < 0.002
+                        Button {
+                            var n = l
+                            n.offsetX = ox; n.offsetY = oy
+                            project.edit.clips[i].layout = n
+                            seek = .keep
+                        } label: {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(on ? Color.accentColor : Color(.tertiarySystemFill))
+                                .frame(width: 26, height: 26)
+                                .overlay(Circle().fill(on ? Color.white : Color.secondary).frame(width: 6, height: 6))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
     private func layoutSlider(_ title: String, value: WritableKeyPath<ClipLayout, Double>, range: ClosedRange<Double>,
-                              i: Int, format: @escaping (Double) -> String) -> some View {
-        let current = project.edit.clips[i].layout[keyPath: value]
+                              i: Int, canvas: Size2, format: @escaping (Double) -> String) -> some View {
+        let current = project.edit.clips[i].effectiveLayout(canvas)[keyPath: value]
         return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(title)
@@ -161,7 +224,10 @@ struct ClipEditor: View {
             .font(.subheadline)
             Slider(value: Binding(get: { current }, set: { v in
                 guard project.edit.clips.indices.contains(i) else { return }
-                project.edit.clips[i].layout[keyPath: value] = v
+                // Start from what's shown so leaving Auto doesn't jump.
+                var l = project.edit.clips[i].effectiveLayout(canvas)
+                l[keyPath: value] = v
+                project.edit.clips[i].layout = l
                 seek = .keep
             }), in: range)
         }

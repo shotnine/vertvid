@@ -19,6 +19,7 @@ final class PreviewModel: ObservableObject {
     @Published private(set) var duration: Double = 0
 
     private var generation = 0
+    private var current: Composed?
     private var observer: Any?
     private var rateObserver: NSKeyValueObservation?
     /// Ignore the player's time while we're swapping items or seeking.
@@ -71,6 +72,17 @@ final class PreviewModel: ObservableObject {
         }
     }
 
+    /// Re-frames the clips on the current item without rebuilding it, so dragging the picture feels live.
+    /// Returns false if a full rebuild is needed.
+    @discardableResult
+    func applyLayout(_ edit: EditSettings, canvas: Size2) -> Bool {
+        guard let current, let item = player.currentItem,
+              let vc = current.relayout(edit, canvas: canvas) else { return false }
+        item.videoComposition = vc
+        if !isPlaying { seek() }
+        return true
+    }
+
     func rebuild(_ edit: EditSettings, canvas: Size2, seek where: PreviewSeek) async {
         generation += 1
         let mine = generation
@@ -81,6 +93,7 @@ final class PreviewModel: ObservableObject {
             failed = nil
             holdTime = true
             let target = time
+            current = composed
             player.replaceCurrentItem(with: composed.playerItem())
             duration = composed.duration.seconds
             switch `where` {
@@ -94,6 +107,7 @@ final class PreviewModel: ObservableObject {
         } catch {
             guard mine == generation else { return }
             player.replaceCurrentItem(with: nil)
+            current = nil
             duration = 0
             time = 0
             failed = error.localizedDescription

@@ -47,7 +47,16 @@ struct TimelineStrip: View {
                                  visible: (-x - 20)...(width - x + 20), selected: selected)
                             .frame(width: w, height: rowHeight)
                             .contentShape(Rectangle())
-                            .onTapGesture { project.selection = selected ? nil : clip.id }
+                            .onTapGesture {
+                                project.selection = selected ? nil : clip.id
+                                // Bring the playhead into the clip so the preview shows what you're framing.
+                                if !selected, time < starts[i] || time >= starts[i] + clip.timelineDuration {
+                                    preview.pause()
+                                    let t = starts[i] + min(0.1, clip.timelineDuration / 2)
+                                    withAnimation(.easeOut(duration: 0.2)) { preview.time = t }
+                                    preview.seek(to: t)
+                                }
+                            }
                             .overlay(alignment: .leading) { if selected { handle(i, left: true) } }
                             .overlay(alignment: .trailing) { if selected { handle(i, left: false) } }
                             .offset(x: x, y: rulerHeight + 6)

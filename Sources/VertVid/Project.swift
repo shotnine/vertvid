@@ -102,10 +102,25 @@ struct EditSettings: Equatable {
     var clips: [Clip] = []
     var aspect: AspectChoice = .original
     var removeAudio = false
+    /// Add a silent sound track when the video would otherwise have none (App Store previews need one).
+    var silentAudio = false
     var background: CGColor = UIColor.black.cgColor
 
     static func == (l: EditSettings, r: EditSettings) -> Bool {
-        l.clips == r.clips && l.aspect == r.aspect && l.removeAudio == r.removeAudio && l.background == r.background
+        l.clips == r.clips && l.aspect == r.aspect && l.removeAudio == r.removeAudio && l.silentAudio == r.silentAudio && l.background == r.background
+    }
+
+    /// The same edit with framing and bar colour stripped: when only those change, the preview
+    /// re-frames in place instead of rebuilding.
+    var structural: EditSettings {
+        var e = self
+        for i in e.clips.indices {
+            let turns = e.clips[i].layout.quarterTurns
+            e.clips[i].layout = ClipLayout()
+            e.clips[i].layout.quarterTurns = turns
+        }
+        e.background = UIColor.black.cgColor
+        return e
     }
 
     /// The first clip's shape is the reference for "Original" and for the source resolution.
@@ -196,8 +211,24 @@ final class Project: ObservableObject {
         selection = nil
     }
 
+    /// Picks a shape; App Store preview sizes also switch export to what App Store Connect accepts.
+    func setAspect(_ choice: AspectChoice) {
+        edit.aspect = choice
+        if choice.isAppStorePreview {
+            codec = .h264
+            frameRate = .fps30
+            edit.silentAudio = true
+        }
+    }
+
+    /// Back to automatic best fit, centred.
+    func autoFitAll() {
+        for i in edit.clips.indices { edit.clips[i].layout.resetFraming() }
+    }
+
     func setModeForAll(_ mode: FitMode) {
         for i in edit.clips.indices {
+            edit.clips[i].layout.auto = false
             edit.clips[i].layout.mode = mode
             edit.clips[i].layout.zoom = 1
             edit.clips[i].layout.offsetX = 0
@@ -266,6 +297,23 @@ final class Project: ObservableObject {
     private func refreshFlags() {
         canUndo = !undoStack.isEmpty
         canRedo = !redoStack.isEmpty
+    }
+}
+
+extension ClipLayout {
+    /// Auto best fit, centred, keeping rotation and flip.
+    mutating func resetFraming() {
+        auto = true; mode = .fit; zoom = 1; offsetX = 0; offsetY = 0
+    }
+}
+
+extension Clip {
+    /// This clip's framing with Auto resolved for the canvas.
+    func effectiveLayout(_ canvas: Size2) -> ClipLayout {
+        Layout.effective(layout, natural: natural2, preferred: preferred2, canvas: canvas)
+    }
+    func scaledSize(_ canvas: Size2) -> Size2 {
+        Layout.scaledSize(natural: natural2, preferred: preferred2, layout: layout, canvas: canvas)
     }
 }
 
