@@ -39,6 +39,7 @@ struct ContentView: View {
     @State private var editingAudio: EditTarget?
     @State private var transitionCut: CutTarget?
     @State private var showVoiceover = false
+    @State private var showCaptions = false
     @State private var showExport = false
     @State private var showShape = false
     @State private var showReorder = false
@@ -66,7 +67,7 @@ struct ContentView: View {
                 .toolbar { toolbar }
                 .modifier(SheetsModifier(project: project, preview: preview, adjusting: $adjusting, looks: $looks,
                                          editingText: $editingText, editingAudio: $editingAudio,
-                                         transitionCut: $transitionCut, showVoiceover: $showVoiceover,
+                                         transitionCut: $transitionCut, showVoiceover: $showVoiceover, showCaptions: $showCaptions,
                                          showExport: $showExport, showShape: $showShape, showReorder: $showReorder))
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,
@@ -284,6 +285,10 @@ struct ContentView: View {
             preview.pause()
             let t = project.addText(at: preview.time)
             editingText = EditTarget(id: t.id)
+        }
+        Tool("Captions", "captions.bubble", tint: project.hasCaptions ? .accentColor : nil) {
+            preview.pause()
+            showCaptions = true
         }
         Menu {
             Button { fileImport = .music } label: { Label("Music from Files", systemImage: "music.note") }
@@ -624,6 +629,7 @@ struct SheetsModifier: ViewModifier {
     @Binding var editingAudio: EditTarget?
     @Binding var transitionCut: CutTarget?
     @Binding var showVoiceover: Bool
+    @Binding var showCaptions: Bool
     @Binding var showExport: Bool
     @Binding var showShape: Bool
     @Binding var showReorder: Bool
@@ -638,6 +644,7 @@ struct SheetsModifier: ViewModifier {
             .sheet(isPresented: $showVoiceover) {
                 VoiceoverPanel(project: project, preview: preview).presentationDetents([.height(320)])
             }
+            .sheet(isPresented: $showCaptions) { CaptionsSheet(project: project).presentationDetents([.large]) }
             .sheet(isPresented: $showExport) { ExportView(project: project) }
             .sheet(isPresented: $showShape) { ShapeSheet(project: project).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $showReorder) { ReorderSheet(project: project) }

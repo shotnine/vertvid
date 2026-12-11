@@ -242,6 +242,8 @@ struct TextItem: Identifiable, Equatable, Codable {
     var animOut: TextAnimation = .fade
     /// Row on the timeline (and stacking: higher rows draw on top).
     var lane = 0
+    /// Made by Auto Captions (so they can be restyled or replaced together).
+    var caption = false
 
     var end: Double { start + length }
 
@@ -953,6 +955,7 @@ extension TextItem {
         animIn = c.value(.animIn, d.animIn)
         animOut = c.value(.animOut, d.animOut)
         lane = c.value(.lane, 0)
+        caption = c.value(.caption, false)
     }
 }
 

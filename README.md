@@ -3,7 +3,8 @@
 A small, free, open-source video joiner and editor for iPhone. It was made for vertical iPhone screen recordings and phone videos.
 
 - **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle and lanes for text and audio. Drag to scrub, pinch to zoom, tap to select, drag yellow edges to trim, drag text and music bars to move them.
-- **Swipe down on a clip to split it** right there. **Touch and hold** any clip, text or audio bar to pick it up: drop it on the trash to delete it, elsewhere on the video row to reorder, or above the video to make it a layer.
+- **Swipe down through the playhead to split** the clip there. Sideways drags always scroll. **Touch and hold, then drag** any clip, layer, text or audio bar to move it (a yellow outline shows where it lands): reorder clips, change lanes, turn clips into layers, or drop on **Delete** or **Cancel**.
+- **Auto captions** from the speech in your video (on-device where supported), with preset positions (top, middle, lower third, bottom), styles, size and words per caption. Every caption is a normal text item you can fix.
 - **Video layers**: put clips on layers above the main video for picture-in-picture (corner presets), split screen (top/bottom/left/right) or cutaways, with opacity, position, trim, speed, volume and looks. Move clips between layers and the main video.
 - **Multiple text and audio lanes**: drag a selected bar up or down to change its lane.
 - Split, duplicate, delete and reorder clips. **Speed** (0.25× to 4×, sound keeps its pitch), **volume** and **mute** for each clip.
@@ -13,6 +14,7 @@ A small, free, open-source video joiner and editor for iPhone. It was made for v
 - **Looks**: filters (Vivid, Warm, Cool, Mono, Noir, Fade, Chrome, Instant, Process, Tonal, Transfer, Sepia, Dramatic) with strength, plus brightness, contrast, saturation, warmth and vignette, and the **Ken Burns** zoom/pan effect.
 - **Shape and size**: *Original* keeps the first clip's exact shape and size, so a 1179×2556 screen recording stays 1179×2556. There are also ratios (9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9), any exact pixel size, and a quick list with the **App Store app preview sizes**: 886×1920, 1920×886, 1080×1920, 1920×1080, 1200×1600 and 1600×1200. App Store sizes switch to H.264 and 30 fps and add a sound track, and export shows a checklist that includes the 15–30 s length.
 - **Position each clip**: Auto picks the best fit and centres the clip. You can also choose Fit (bars in any colour) or Fill (crop), drag and pinch the clip on the preview with snapping, or use a 3×3 snap pad, zoom and position sliders, rotate and flip.
+- **Save to Photos automatically** when an export finishes (switch it on or off any time, even while exporting).
 - **Projects**: a home screen with all your projects (thumbnail, length, last edited). Rename, duplicate or delete them. Everything autosaves, and each project reopens where you left off, with the same playhead, zoom and export settings.
 - **Undo and redo** for every change.
 - **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p, 4K or an exact size, then save to Photos or share.

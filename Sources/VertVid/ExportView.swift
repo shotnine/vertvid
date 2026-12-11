@@ -16,6 +16,8 @@ struct ExportView: View {
 
     @State private var phase: Phase = .idle
     @State private var saved = false
+    @State private var saving = false
+    @AppStorage("autoSaveToPhotos") private var autoSave = true
     @State private var exporter = Exporter()
     @State private var task: Task<Void, Never>?
 
@@ -74,6 +76,10 @@ struct ExportView: View {
                 }
 
                 Section {
+                    Toggle(isOn: $autoSave) {
+                        Label("Save to Photos when done", systemImage: "photo.badge.checkmark")
+                    }
+                    .disabled(saved || saving)
                     switch phase {
                     case .idle:
                         Button { start() } label: {
@@ -88,9 +94,10 @@ struct ExportView: View {
                     case let .done(url):
                         Label("Exported \(fileSize(url))", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         Button { save(url) } label: {
-                            Label(saved ? "Saved to Photos" : "Save to Photos", systemImage: saved ? "checkmark" : "photo.badge.plus")
+                            Label(saved ? "Saved to Photos" : saving ? "Saving to Photos…" : "Save to Photos",
+                                  systemImage: saved ? "checkmark" : "photo.badge.plus")
                         }
-                        .disabled(saved)
+                        .disabled(saved || saving)
                         ShareLink(item: url) { Label("Share or Save to Files", systemImage: "square.and.arrow.up") }
                         Button("Export Again") { phase = .idle; saved = false }
                     case let .failed(msg):
@@ -144,6 +151,7 @@ struct ExportView: View {
 
     private func start() {
         saved = false
+        saving = false
         phase = .exporting(0)
         let edit = project.edit, canvas = canvas, fps = fps, codec = project.codec, exporter = exporter
         task = Task { @MainActor in
@@ -159,6 +167,8 @@ struct ExportView: View {
                     if case .exporting = phase { phase = .exporting(p) }
                 }
                 phase = .done(url)
+                // Read the switch now, so it can be changed while the export runs.
+                if autoSave { save(url) }
             } catch is CancellationError {
                 phase = .idle
             } catch {
@@ -168,7 +178,10 @@ struct ExportView: View {
     }
 
     private func save(_ url: URL) {
+        guard !saved, !saving else { return }
+        saving = true
         Task { @MainActor in
+            defer { saving = false }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
                 project.error = "VertVid isn’t allowed to add to Photos. You can change this in Settings → VertVid → Photos, or use Share → Save Video."
