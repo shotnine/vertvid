@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.0.1",
+          "buildVersion": "2",
+          "date": "2026-12-11",
+          "localizedDescription": "- The app is now called VertVid on the home screen and in Settings (it was cut off as \"Vertical Vide…\").",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.0.1/VertVid-1.0.1.ipa",
+          "size": 1258766,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.0",
           "buildVersion": "1",
           "date": "2026-12-11",
@@ -40,6 +49,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.0.1",
+      "identifier": "release-1.0.1",
+      "caption": "The app is now called VertVid on the home screen and in Settings (it was cut off as \"Vertical Vide…\").",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.0.1"
+    },
     {
       "title": "Vertical Video Editor 1.0.0",
       "identifier": "release-1.0.0",
