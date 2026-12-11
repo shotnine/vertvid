@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.1",
+          "buildVersion": "9",
+          "date": "2026-12-11",
+          "localizedDescription": "**Swipe-to-split fix**\n\n- Swiping down on the playhead now splits as soon as your finger has moved a short way down, like iMovie, instead of waiting until you let go.\n- The swipe no longer has to be perfectly straight or start exactly on the line. Anywhere within about a finger's width of the playhead, from the ruler down to the video row, works.\n- A scissors icon follows your finger and turns yellow when the split happens.\n- Swiping in the layer area where there's no layer clip now splits the main video.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.1/VertVid-1.6.1.ipa",
+          "size": 4915156,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.0",
           "buildVersion": "8",
           "date": "2026-12-11",
@@ -103,6 +112,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.6.1",
+      "identifier": "release-1.6.1",
+      "caption": "Swipe-to-split fix**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.1"
+    },
     {
       "title": "Vertical Video Editor 1.6.0",
       "identifier": "release-1.6.0",
