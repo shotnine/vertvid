@@ -96,5 +96,22 @@ do {
 
 check(Canvas.preview(Size2(1180, 2556)) == Size2(590, 1280), "preview canvas keeps the shape")
 
+// Timeline: positions, lookup and splitting.
+do {
+    let segs = [Segment(start: 0, end: 10), Segment(start: 2, end: 6, speed: 2), Segment(start: 0, end: 3, speed: 0.5)]
+    check(TimelineMath.starts(segs) == [0, 10, 12], "segment starts account for speed")
+    check(near(TimelineMath.total(segs), 18), "total length 10 + 2 + 6")
+    check(TimelineMath.locate(segs, time: 5)! == (0, 5), "5 s is in the first clip")
+    let cut = TimelineMath.locate(segs, time: 10)!
+    check(cut.index == 1 && near(cut.offset, 0), "a time on a cut belongs to the next clip")
+    let end = TimelineMath.locate(segs, time: 18)!
+    check(end.index == 2 && near(end.offset, 6), "the very end belongs to the last clip")
+    check(TimelineMath.locate([], time: 0) == nil, "empty timeline has no clip")
+    check(TimelineMath.splitPoint(segs[1], offset: 1) == 4, "split 1 s into a 2× clip cuts at source 4 s")
+    check(TimelineMath.splitPoint(segs[2], offset: 2) == 1, "split 2 s into a 0.5× clip cuts at source 1 s")
+    check(TimelineMath.splitPoint(segs[0], offset: 0.05) == nil, "no split right at the start")
+    check(TimelineMath.splitPoint(segs[0], offset: 9.95) == nil, "no split right at the end")
+}
+
 print(failures == 0 ? "\nAll checks passed" : "\n\(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -20,8 +20,26 @@ struct Clip: Identifiable, Equatable {
     var end: Double
     var muted = false
     var layout = ClipLayout()
+    /// Playback speed (0.25…4).
+    var speed: Double = 1
+    /// Sound level, 0…1 (1 = as recorded; AVFoundation mixes cannot boost).
+    var volume: Float = 1
 
+    /// Length of the part of the source that's used.
     var trimmedDuration: Double { max(end - start, 0) }
+    /// Length on the timeline, after speed.
+    var timelineDuration: Double { segment.length }
+    var segment: Segment { Segment(start: start, end: end, speed: speed) }
+    var isTrimmed: Bool { start > 0.05 || end < duration - 0.05 }
+
+    /// A copy with a new identity (for duplicating and splitting).
+    func cloned() -> Clip {
+        var c = Clip(url: url, name: name, duration: duration, naturalSize: naturalSize,
+                     preferredTransform: preferredTransform, hasAudio: hasAudio, frameRate: frameRate,
+                     thumbnail: thumbnail, end: end)
+        c.start = start; c.muted = muted; c.layout = layout; c.speed = speed; c.volume = volume
+        return c
+    }
     var natural2: Size2 { Size2(naturalSize.width, naturalSize.height) }
     var preferred2: Affine { Affine(preferredTransform) }
     /// Display size after the recorded orientation and the user's rotation.
@@ -29,6 +47,7 @@ struct Clip: Identifiable, Equatable {
 
     static func == (l: Clip, r: Clip) -> Bool {
         l.id == r.id && l.start == r.start && l.end == r.end && l.muted == r.muted && l.layout == r.layout
+            && l.speed == r.speed && l.volume == r.volume
             && l.thumbnail === r.thumbnail
     }
 
@@ -96,7 +115,9 @@ struct EditSettings: Equatable {
         Canvas.size(aspect: aspect, reference: reference, resolution: resolution)
     }
 
-    var totalDuration: Double { clips.reduce(0) { $0 + $1.trimmedDuration } }
+    var totalDuration: Double { TimelineMath.total(segments) }
+    var segments: [Segment] { clips.map(\.segment) }
+    var clipStarts: [Double] { TimelineMath.starts(segments) }
 
     /// Highest clip frame rate, rounded to a standard rate (screen recordings are often variable, up to 60).
     var autoFrameRate: Int32 {
@@ -109,17 +130,22 @@ struct EditSettings: Equatable {
 
 @MainActor
 final class Project: ObservableObject {
-    @Published var edit = EditSettings()
+    @Published var edit = EditSettings() {
+        didSet { if !restoring { scheduleCommit() } }
+    }
     @Published var resolution: Resolution = .source
     @Published var codec: Codec = .hevc
     @Published var frameRate: FrameRateChoice = .auto
     @Published var importing = 0
     @Published var error: String?
+    @Published var selection: UUID?
 
     var backgroundColor: Color {
         get { Color(cgColor: edit.background) }
         set { edit.background = UIColor(newValue).cgColor }
     }
+
+    var selectedIndex: Int? { selection.flatMap { id in edit.clips.firstIndex { $0.id == id } } }
 
     nonisolated static let importDir: URL = {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Imports", isDirectory: true)
@@ -127,7 +153,7 @@ final class Project: ObservableObject {
         return dir
     }()
 
-    /// Adds already-copied files, keeping their order.
+    /// Adds already-copied files after the selected clip (or at the end), keeping their order.
     func add(urls: [(URL, String)]) async {
         importing += urls.count
         var loaded: [Clip] = []
@@ -136,27 +162,38 @@ final class Project: ObservableObject {
             catch { self.error = error.localizedDescription }
             importing -= 1
         }
-        edit.clips.append(contentsOf: loaded)
+        let at = selectedIndex.map { $0 + 1 } ?? edit.clips.count
+        edit.clips.insert(contentsOf: loaded, at: at)
     }
 
     func remove(_ clip: Clip) {
         edit.clips.removeAll { $0.id == clip.id }
-        removeFileIfUnused(clip.url)
+        if selection == clip.id { selection = nil }
     }
 
     func duplicate(_ clip: Clip) {
         guard let i = edit.clips.firstIndex(where: { $0.id == clip.id }) else { return }
-        var copy = Clip(url: clip.url, name: clip.name, duration: clip.duration, naturalSize: clip.naturalSize,
-                        preferredTransform: clip.preferredTransform, hasAudio: clip.hasAudio,
-                        frameRate: clip.frameRate, thumbnail: clip.thumbnail, end: clip.end)
-        copy.start = clip.start; copy.muted = clip.muted; copy.layout = clip.layout
+        let copy = clip.cloned()
         edit.clips.insert(copy, at: i + 1)
+        selection = copy.id
+    }
+
+    /// Cuts the clip under the playhead in two. Returns false if the playhead is too close to a cut.
+    @discardableResult
+    func split(at time: Double) -> Bool {
+        guard let (i, offset) = TimelineMath.locate(edit.segments, time: time),
+              let cut = TimelineMath.splitPoint(edit.clips[i].segment, offset: offset) else { return false }
+        var right = edit.clips[i].cloned()
+        right.start = cut
+        edit.clips[i].end = cut
+        edit.clips.insert(right, at: i + 1)
+        selection = right.id
+        return true
     }
 
     func clear() {
-        let urls = edit.clips.map(\.url)
         edit.clips = []
-        urls.forEach(removeFileIfUnused)
+        selection = nil
     }
 
     func setModeForAll(_ mode: FitMode) {
@@ -168,9 +205,67 @@ final class Project: ObservableObject {
         }
     }
 
-    private func removeFileIfUnused(_ url: URL) {
-        guard !edit.clips.contains(where: { $0.url == url }) else { return }
-        try? FileManager.default.removeItem(at: url)
+    // MARK: Undo
+    // Every change to `edit` becomes an undo step once it settles (or when a drag ends), so slider drags
+    // and handle drags undo in one go. Imported files stay in tmp until next launch so undo can bring clips back.
+
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+    private var undoStack: [EditSettings] = []
+    private var redoStack: [EditSettings] = []
+    private var committed = EditSettings()
+    private var restoring = false
+    private var commitTask: Task<Void, Never>?
+
+    /// While true (a drag is in progress) changes are not committed.
+    var interacting = false {
+        didSet { if !interacting { commitNow() } }
+    }
+
+    private func scheduleCommit() {
+        commitTask?.cancel()
+        commitTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            self?.commitNow()
+        }
+    }
+
+    func commitNow() {
+        commitTask?.cancel()
+        guard !interacting, edit != committed else { return }
+        undoStack.append(committed)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        committed = edit
+        redoStack = []
+        refreshFlags()
+    }
+
+    func undo() {
+        commitNow()
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(edit)
+        restore(previous)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(edit)
+        restore(next)
+    }
+
+    private func restore(_ s: EditSettings) {
+        restoring = true
+        edit = s
+        committed = s
+        restoring = false
+        if let sel = selection, !s.clips.contains(where: { $0.id == sel }) { selection = nil }
+        refreshFlags()
+    }
+
+    private func refreshFlags() {
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
     }
 }
 

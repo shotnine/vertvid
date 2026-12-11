@@ -7,11 +7,15 @@ import UIKit
 struct Composed {
     let composition: AVMutableComposition
     let videoComposition: AVMutableVideoComposition
+    let audioMix: AVMutableAudioMix?
     var duration: CMTime { composition.duration }
 
     func playerItem() -> AVPlayerItem {
-        let item = AVPlayerItem(asset: composition.copy() as! AVAsset)
-        item.videoComposition = videoComposition.copy() as? AVVideoComposition
+        let item = AVPlayerItem(asset: composition)
+        item.videoComposition = videoComposition
+        item.audioMix = audioMix
+        // Keep voices at their normal pitch when a clip is sped up or slowed down.
+        item.audioTimePitchAlgorithm = .spectral
         return item
     }
 }
@@ -32,6 +36,7 @@ enum Composer {
 
         var instructions: [AVMutableVideoCompositionInstruction] = []
         var cursor = CMTime.zero
+        let audioParams = audio.map { AVMutableAudioMixInputParameters(track: $0) }
 
         for clip in clips {
             let asset = AVURLAsset(url: clip.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -46,6 +51,14 @@ enum Composer {
 
             try video.insertTimeRange(range, of: srcVideo, at: cursor)
 
+            let speed = min(max(clip.speed, 0.1), 10)
+            var length = range.duration
+            if abs(speed - 1) > 0.001 {
+                // Scaling the composition's range changes the speed of every track inside it.
+                length = CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / speed)
+            }
+            audioParams?.setVolume(clip.muted ? 0 : min(max(clip.volume, 0), 1), at: cursor)
+
             if let audio, !clip.muted, let srcAudio = try await asset.loadTracks(withMediaType: .audio).first {
                 // The audio can start later or end sooner than the video: only take the overlap.
                 let audioRange = try await srcAudio.load(.timeRange)
@@ -54,9 +67,12 @@ enum Composer {
                     try audio.insertTimeRange(overlap, of: srcAudio, at: cursor + (overlap.start - range.start))
                 }
             }
+            if length != range.duration {
+                comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
+            }
 
             let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = CMTimeRange(start: cursor, duration: range.duration)
+            instruction.timeRange = CMTimeRange(start: cursor, duration: length)
             instruction.backgroundColor = edit.background
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
             let t = Layout.transform(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
@@ -64,7 +80,7 @@ enum Composer {
             instruction.layerInstructions = [layer]
             instructions.append(instruction)
 
-            cursor = cursor + range.duration
+            cursor = cursor + length
         }
         guard !instructions.isEmpty else { throw ClipError.noClips }
 
@@ -81,7 +97,12 @@ enum Composer {
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        return Composed(composition: comp, videoComposition: vc)
+        var mix: AVMutableAudioMix?
+        if let audioParams {
+            mix = AVMutableAudioMix()
+            mix?.inputParameters = [audioParams]
+        }
+        return Composed(composition: comp, videoComposition: vc, audioMix: mix)
     }
 }
 
@@ -106,6 +127,8 @@ final class Exporter {
         session.outputURL = url
         session.outputFileType = .mp4
         session.videoComposition = composed.videoComposition
+        session.audioMix = composed.audioMix
+        session.audioTimePitchAlgorithm = .spectral
         session.shouldOptimizeForNetworkUse = true
 
         let poll = Task { @MainActor in

@@ -2,13 +2,15 @@
 
 A small, free, open-source video joiner and editor for iPhone. It was made for vertical iPhone screen recordings and phone videos.
 
-- **Join clips** from Photos or Files, in the order you pick them. Drag to reorder, duplicate, or remove.
-- **Trim** each clip, with fine ±0.1 s steps.
-- **Turn off audio**: remove all sound from the export, or mute single clips.
+- **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle. Drag to scrub, pinch to zoom, tap a clip to select it, drag its yellow edges to trim.
+- **Split** a clip at the playhead, **duplicate**, **delete**, and **reorder** clips.
+- **Speed** (0.25× to 4×, sound keeps its pitch), **volume**, and **mute** for each clip.
+- **Turn off audio**: one switch removes all sound from the export.
 - **Choose the shape**: *Original* keeps the first clip's exact shape and size, so a 1179×2556 screen recording stays 1179×2556. You can also pick 9:16, 16:9, 1:1, 4:5, 3:4, 4:3 or 21:9.
-- **Frame each clip**: Fit (bars, in a colour you choose) or Fill (crop). Zoom, move the crop left/right/up/down, rotate in 90° steps, flip.
-- **Live preview** of the edit before you export.
-- **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p or 4K. Frame rate is auto (30 or 60 to match your clips) or set by you. Save to Photos or share.
+- **Frame each clip**: Fit (bars, in a colour you choose) or Fill (crop). Zoom, move the crop, rotate in 90° steps, flip.
+- **Undo and redo** for every change.
+- **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p or 4K, then save to Photos or share.
+- Add clips from Photos or Files.
 
 Everything runs on the phone with AVFoundation. There are no accounts, ads or tracking, and nothing is uploaded.
 

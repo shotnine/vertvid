@@ -28,7 +28,7 @@ struct ClipEditor: View {
         var single = project.edit
         single.clips = [clip]
         let canvas = project.edit.canvas(.source)
-        let minLength = 0.1
+        let minLength = TimelineMath.minLength
 
         return Form {
             Section {
@@ -69,6 +69,17 @@ struct ClipEditor: View {
                     Label("Mute this clip", systemImage: "speaker.slash")
                 }
                 .disabled(!clip.hasAudio)
+                if clip.hasAudio && !clip.muted {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("Volume")
+                            Spacer()
+                            Text("\(Int((clip.volume * 100).rounded()))%").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        Slider(value: Binding(get: { Double(clip.volume) },
+                                              set: { project.edit.clips[i].volume = Float($0); seek = .keep }), in: 0...1)
+                    }
+                }
             } header: {
                 Text("Sound")
             } footer: {
@@ -77,6 +88,21 @@ struct ClipEditor: View {
                 } else if project.edit.removeAudio {
                     Text("“Remove all audio” is on, so the export will be silent anyway.")
                 }
+            }
+
+            Section {
+                Picker("Speed", selection: Binding(get: { clip.speed }, set: { project.edit.clips[i].speed = $0; seek = .start })) {
+                    ForEach([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { Text(speedLabel($0)).tag($0) }
+                }
+                HStack {
+                    Text("Plays for")
+                    Spacer()
+                    Text(formatTime(clip.timelineDuration)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            } header: {
+                Text("Speed")
+            } footer: {
+                Text("Sound keeps its normal pitch when sped up or slowed down.")
             }
 
             Section {
