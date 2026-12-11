@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.0",
+          "buildVersion": "8",
+          "date": "2026-12-11",
+          "localizedDescription": "**Easier timeline, auto captions, auto-save to Photos**\n\n- **Scrolling the timeline always works now.** Drag sideways anywhere, including over selected clips, to scroll.\n- **Touch and hold, then drag** to move a clip, layer, text or audio item. A yellow outline shows where it will land. Drag to the left or right edge to scroll the timeline while you carry it.\n- While you carry an item, the bottom bar shows **Cancel** and **Delete**. Drop it on Cancel to put it back as it was.\n- **Swipe-down split** now only works when you start on the playhead, and it splits exactly at the playhead.\n- **Auto Captions** (Captions in the tool bar) turns speech into timed captions:\n  - Choose where they go (top, middle, lower third or bottom), a style (Classic, Boxed, Bold yellow, Pop, Minimal or Typewriter), the size, how many words show at a time, and the language.\n  - Restyle or remove all captions in one go. Each caption is a normal text item you can edit.\n- **Save to Photos when done** on the export screen saves the video automatically. You can switch it on or off while the export is still running.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.0/VertVid-1.6.0.ipa",
+          "size": 4888220,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.5.0",
           "buildVersion": "7",
           "date": "2026-12-11",
@@ -94,6 +103,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.6.0",
+      "identifier": "release-1.6.0",
+      "caption": "Easier timeline, auto captions, auto-save to Photos**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.0"
+    },
     {
       "title": "Vertical Video Editor 1.5.0",
       "identifier": "release-1.5.0",
