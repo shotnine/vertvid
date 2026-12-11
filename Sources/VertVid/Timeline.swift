@@ -33,6 +33,9 @@ struct TimelineStrip: View {
     var onMessage: (String) -> Void
 
     @State private var mode: Mode = .idle
+    /// How far the current swipe has gone down (for the scissors cue), and whether it already split.
+    @State private var swipeDepth: CGFloat = 0
+    @State private var swipeDone = false
     @State private var scrubFrom: Double?
     @State private var pinchFrom: Double?
     @State private var trim: TrimStart?
@@ -118,7 +121,8 @@ struct TimelineStrip: View {
         min(max(Int(((y - audioTop) / (laneHeight + gap)).rounded(.down)), 0), max(audioRows - 1, 0))
     }
 
-    private var mid: Double { stripFrame.width / 2 }
+    private var mid: Double { (stripFrame.width > 0 ? stripFrame.width : UIScreen.main.bounds.width) / 2 }
+    private let swipeToSplit: CGFloat = 22
     private func x(_ t: Double) -> Double { mid + (t - preview.time) * pps }
     private func time(atX px: Double) -> Double { preview.time + (px - mid) / pps }
 
@@ -135,6 +139,15 @@ struct TimelineStrip: View {
                 textLanesView(width: width)
                 audioLanesView(width: width)
                 if let c = carry { dropOutline(plan(c)) }
+                if mode == .swipe {
+                    Image(systemName: swipeDone ? "scissors.circle.fill" : "scissors")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(swipeDone ? Color.yellow : Color.white)
+                        .shadow(color: .black.opacity(0.7), radius: 2)
+                        .rotationEffect(.degrees(90))
+                        .offset(x: width / 2 - 12, y: videoY + min(swipeDepth, rowHeight) - 10)
+                        .allowsHitTesting(false)
+                }
 
                 // Playhead.
                 Rectangle()
@@ -368,11 +381,14 @@ struct TimelineStrip: View {
             let dx = v.translation.width, dy = v.translation.height
             guard hypot(dx, dy) > slop else { return }
             pressTask?.cancel()
-            // Only a clearly downward swipe on a clip, starting at the playhead, splits; anything else scrolls.
-            let onClip = start.y >= layersTop && start.y <= videoY + rowHeight
-            let atPlayhead = abs(start.x - mid) < 34
-            if dy > 0, dy > abs(dx) * 2, onClip, atPlayhead {
+            // A downward swipe through the playhead (above the text lanes) splits; anything else scrolls.
+            let onClip = start.y <= videoY + rowHeight + 8
+            let atPlayhead = abs(start.x - mid) < 48
+            if dy > 0, dy > abs(dx) * 1.2, onClip, atPlayhead {
                 mode = .swipe
+                swipeDone = false
+                swipeDepth = dy
+                swipeStep(v)
             } else {
                 mode = .scrub
                 scrubFrom = preview.time + dx / pps
@@ -386,9 +402,19 @@ struct TimelineStrip: View {
             let wasOver = dragState.overTrash || dragState.overCancel
             dragState.location = v.location
             if (dragState.overTrash || dragState.overCancel) != wasOver { UISelectionFeedbackGenerator().selectionChanged() }
-        case .swipe, .pinched:
+        case .swipe:
+            swipeStep(v)
+        case .pinched:
             break
         }
+    }
+
+    /// Splits as soon as the swipe has gone far enough, like iMovie, without waiting for the finger to lift.
+    private func swipeStep(_ v: DragGesture.Value) {
+        swipeDepth = max(v.translation.height, 0)
+        guard !swipeDone, v.translation.height > swipeToSplit else { return }
+        swipeDone = true
+        swipeSplit(at: preview.time, y: local(v.startLocation).y)
     }
 
     private func scrub(_ v: DragGesture.Value) {
@@ -412,7 +438,9 @@ struct TimelineStrip: View {
             withAnimation(.easeOut(duration: 0.25)) { preview.time = t }
             preview.seek(to: t)
         case .swipe:
-            if v.translation.height > 40 { swipeSplit(at: preview.time, y: start.y) }
+            if !swipeDone, v.translation.height > swipeToSplit * 0.7 { swipeSplit(at: preview.time, y: start.y) }
+            swipeDone = false
+            swipeDepth = 0
         case .carry:
             finishCarry()
         case .pinched:
@@ -427,7 +455,9 @@ struct TimelineStrip: View {
             let lane = layerLane(at: y)
             if let i = project.edit.overlays.lastIndex(where: { $0.lane == lane && t > $0.at && t < $0.atEnd }) {
                 ok = project.splitOverlay(i, at: t)
-            } else { return }
+            } else {
+                ok = project.split(at: t)
+            }
         } else {
             ok = project.split(at: t)
         }
