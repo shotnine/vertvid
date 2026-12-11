@@ -13,7 +13,17 @@ enum FileImport: Identifiable {
 
 /// The editor: preview on top, transport, timeline, and a tool bar that changes with the selection.
 struct ContentView: View {
-    @StateObject private var project = Project()
+    @StateObject private var project: Project
+    let onClose: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var restored = false
+
+    init(projectID: UUID, onClose: @escaping () -> Void) {
+        _project = StateObject(wrappedValue: Project(id: projectID))
+        self.onClose = onClose
+    }
     @StateObject private var preview = PreviewModel()
     @StateObject private var dragState = TimelineDragState()
     @State private var photosAsLayer = false
@@ -32,7 +42,6 @@ struct ContentView: View {
     @State private var showExport = false
     @State private var showShape = false
     @State private var showReorder = false
-    @State private var confirmNew = false
     @State private var toast: String?
 
     private var clips: [Clip] { project.edit.clips }
@@ -48,8 +57,12 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Vertical Video Editor")
+                .navigationTitle(project.name)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleMenu {
+                    Button { newName = project.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    Button { close() } label: { Label("Back to Projects", systemImage: "square.grid.2x2") }
+                }
                 .toolbar { toolbar }
                 .modifier(SheetsModifier(project: project, preview: preview, adjusting: $adjusting, looks: $looks,
                                          editingText: $editingText, editingAudio: $editingAudio,
@@ -73,20 +86,42 @@ struct ContentView: View {
             // Zoom so a fresh project fills about one and a half screen widths.
             if old == 0, new > 0 { fitZoom() }
         }
-        .onAppear { if !clips.isEmpty { fitZoom() } }
+        .onAppear { restore() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { remember() } }
+        .alert("Rename project", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                let n = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !n.isEmpty { project.name = n }
+            }
+        }
         .alert("Something went wrong", isPresented: errorShown) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(project.error ?? "")
         }
-        .confirmationDialog("Start a new project?", isPresented: $confirmNew, titleVisibility: .visible) {
-            Button("New Project", role: .destructive) {
-                preview.pause()
-                project.newProject()
-            }
-        } message: {
-            Text("This removes all clips, text and music from the current project. Export first if you want to keep it.")
-        }
+    }
+
+    /// Back where you left off: playhead and zoom.
+    private func restore() {
+        guard !restored else { return }
+        restored = true
+        preview.time = min(project.playhead, project.edit.totalDuration)
+        if let z = project.zoom { pps = z } else if !clips.isEmpty { fitZoom() }
+    }
+
+    private func remember() {
+        project.playhead = preview.time
+        project.zoom = pps
+        project.saveNow()
+    }
+
+    private func close() {
+        preview.pause()
+        project.commitNow()
+        remember()
+        onClose()
     }
 
     @ViewBuilder private var content: some View {
@@ -541,11 +576,17 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
+            Button { close() } label: {
+                Image(systemName: "square.grid.2x2")
+            }
+            .accessibilityLabel("Projects")
             if !clips.isEmpty || project.canUndo || project.canRedo {
                 Menu {
+                    Button { close() } label: { Label("Back to Projects", systemImage: "square.grid.2x2") }
+                    Button { newName = project.name; renaming = true } label: { Label("Rename Project", systemImage: "pencil") }
+                    Divider()
                     Button { showReorder = true } label: { Label("Reorder Clips", systemImage: "arrow.up.arrow.down") }
                     Button { showShape = true } label: { Label("Shape & Size", systemImage: "aspectratio") }
-                    Button(role: .destructive) { confirmNew = true } label: { Label("New Project", systemImage: "doc.badge.plus") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

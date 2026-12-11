@@ -423,27 +423,40 @@ final class Project: ObservableObject {
             scheduleSave()
         }
     }
-    @Published var resolution: Resolution = .source
-    @Published var codec: Codec = .hevc
-    @Published var frameRate: FrameRateChoice = .auto
+    @Published var resolution: Resolution = .source { didSet { scheduleSave() } }
+    @Published var codec: Codec = .hevc { didSet { scheduleSave() } }
+    @Published var frameRate: FrameRateChoice = .auto { didSet { scheduleSave() } }
     @Published var importing = 0
     @Published var error: String?
     @Published var selection: Selection?
 
-    init() {
-        if let data = try? Data(contentsOf: Media.projectFile),
-           let saved = try? JSONDecoder().decode(EditSettings.self, from: data) {
+    let id: UUID
+    @Published var name: String { didSet { scheduleSave() } }
+    let created: Date
+    /// Where the playhead and zoom were, to resume there.
+    var playhead: Double = 0
+    var zoom: Double?
+
+    init(id: UUID) {
+        self.id = id
+        let saved = ProjectStore.load(id)
+        name = saved?.name ?? "Untitled"
+        created = saved?.created ?? Date()
+        if let saved {
             // Drop anything whose file has gone missing.
-            var e = saved
+            var e = saved.edit
             e.clips.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+            e.overlays.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
             e.audio.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
             restoring = true
             edit = e
             committed = e
             restoring = false
-            Media.removeUnused(keeping: e.mediaNames)
-        } else if !FileManager.default.fileExists(atPath: Media.projectFile.path) {
-            Media.removeUnused(keeping: [])
+            playhead = saved.playhead
+            zoom = saved.zoom
+            resolution = saved.resolution ?? .source
+            codec = saved.codec ?? .hevc
+            frameRate = saved.frameRate ?? .auto
         }
     }
 
@@ -750,20 +763,6 @@ final class Project: ObservableObject {
 
     // MARK: Project
 
-    func newProject() {
-        commitNow()
-        restoring = true
-        edit = EditSettings()
-        committed = edit
-        restoring = false
-        undoStack = []
-        redoStack = []
-        selection = nil
-        refreshFlags()
-        saveNow()
-        Media.removeUnused(keeping: [])
-    }
-
     private var saveTask: Task<Void, Never>?
 
     private func scheduleSave() {
@@ -777,9 +776,9 @@ final class Project: ObservableObject {
 
     func saveNow() {
         saveTask?.cancel()
-        if let data = try? JSONEncoder().encode(edit) {
-            try? data.write(to: Media.projectFile, options: .atomic)
-        }
+        ProjectStore.save(SavedProject(id: id, name: name, created: created, modified: Date(), edit: edit,
+                                       playhead: playhead, zoom: zoom, resolution: resolution, codec: codec,
+                                       frameRate: frameRate))
     }
 
     // MARK: Undo

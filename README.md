@@ -13,7 +13,8 @@ A small, free, open-source video joiner and editor for iPhone. It was made for v
 - **Looks**: filters (Vivid, Warm, Cool, Mono, Noir, Fade, Chrome, Instant, Process, Tonal, Transfer, Sepia, Dramatic) with strength, plus brightness, contrast, saturation, warmth and vignette, and the **Ken Burns** zoom/pan effect.
 - **Shape and size**: *Original* keeps the first clip's exact shape and size, so a 1179×2556 screen recording stays 1179×2556. There are also ratios (9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9), any exact pixel size, and a quick list with the **App Store app preview sizes**: 886×1920, 1920×886, 1080×1920, 1920×1080, 1200×1600 and 1600×1200. App Store sizes switch to H.264 and 30 fps and add a sound track, and export shows a checklist that includes the 15–30 s length.
 - **Position each clip**: Auto picks the best fit and centres the clip. You can also choose Fit (bars in any colour) or Fill (crop), drag and pinch the clip on the preview with snapping, or use a 3×3 snap pad, zoom and position sliders, rotate and flip.
-- **Undo and redo** for every change. **Autosaved project**: close the app and pick up where you left off.
+- **Projects**: a home screen with all your projects (thumbnail, length, last edited). Rename, duplicate or delete them. Everything autosaves, and each project reopens where you left off, with the same playhead, zoom and export settings.
+- **Undo and redo** for every change.
 - **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p, 4K or an exact size, then save to Photos or share.
 
 A custom Core Image compositor draws every frame, so the preview matches the export exactly.

@@ -719,7 +719,7 @@ final class ThumbStore {
         let gen = generators[url] ?? {
             let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             g.appliesPreferredTrackTransform = true
-            g.maximumSize = CGSize(width: 160, height: 160)
+            g.maximumSize = CGSize(width: 260, height: 260)
             g.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 4)
             g.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 4)
             generators[url] = g
