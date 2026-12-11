@@ -1,29 +1,29 @@
 {
-  "name": "ClipStack",
-  "identifier": "com.shotnine.clipstack.source",
+  "name": "Vertical Video Editor",
+  "identifier": "com.shotnine.vertvid.source",
   "subtitle": "Join, trim and mute videos",
-  "description": "ClipStack joins videos into one on your iPhone. Trim and mute clips, keep the original shape of vertical screen recordings or pick 16:9, 1:1, 4:5 and more. Free and open source.",
-  "iconURL": "https://raw.githubusercontent.com/shotnine/clipstack/main/Support/AppIcon.png",
-  "website": "https://github.com/shotnine/clipstack",
+  "description": "Vertical Video Editor joins videos into one on your iPhone. Trim and mute clips, keep the original shape of vertical screen recordings or pick 16:9, 1:1, 4:5 and more. Free and open source.",
+  "iconURL": "https://raw.githubusercontent.com/shotnine/vertvid/main/Support/AppIcon.png",
+  "website": "https://github.com/shotnine/vertvid",
   "tintColor": "#E8475A",
   "featuredApps": [
-    "com.shotnine.clipstack"
+    "com.shotnine.vertvid"
   ],
   "apps": [
     {
-      "name": "ClipStack",
-      "bundleIdentifier": "com.shotnine.clipstack",
+      "name": "Vertical Video Editor",
+      "bundleIdentifier": "com.shotnine.vertvid",
       "developerName": "shotnine",
       "subtitle": "Join, trim and mute videos",
-      "localizedDescription": "ClipStack is a simple video joiner and editor.\n\n\u2022 Join clips from Photos or Files and drag them into order.\n\u2022 Trim each clip, mute single clips, or remove all audio.\n\u2022 Original shape (great for vertical screen recordings) or 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9.\n\u2022 Fit with coloured bars or fill and crop, with zoom, position, rotate and flip.\n\u2022 Export HEVC or H.264 up to 4K, then save to Photos or share.\n\nEverything happens on the phone. No accounts, ads or tracking.",
-      "iconURL": "https://raw.githubusercontent.com/shotnine/clipstack/main/Support/AppIcon.png",
+      "localizedDescription": "Vertical Video Editor is a simple video joiner and editor.\n\n• Join clips from Photos or Files and drag them into order.\n• Trim each clip, mute single clips, or remove all audio.\n• Original shape (great for vertical screen recordings) or 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9.\n• Fit with coloured bars or fill and crop, with zoom, position, rotate and flip.\n• Export HEVC or H.264 up to 4K, then save to Photos or share.\n\nEverything happens on the phone. No accounts, ads or tracking.",
+      "iconURL": "https://raw.githubusercontent.com/shotnine/vertvid/main/Support/AppIcon.png",
       "tintColor": "#E8475A",
       "category": "photo-video",
       "screenshots": [],
       "appPermissions": {
         "entitlements": [],
         "privacy": {
-          "NSPhotoLibraryAddUsageDescription": "ClipStack saves your exported videos to Photos."
+          "NSPhotoLibraryAddUsageDescription": "Vertical Video Editor saves your exported videos to Photos."
         }
       },
       "versions": []

@@ -17,7 +17,7 @@ if [[ "${1:-}" != "--same" ]]; then
   ver="$major.$minor.$patch"
   pb "$plist" "$ver" "$build" >/dev/null
 fi
-echo "Building ClipStack $ver ($build)…"
+echo "Building VertVid $ver ($build)…"
 xtool dev build --ipa -c release
-cp xtool/ClipStack.ipa "xtool/ClipStack-$ver.ipa"
-echo "Wrote xtool/ClipStack-$ver.ipa"
+cp xtool/VertVid.ipa "xtool/VertVid-$ver.ipa"
+echo "Wrote xtool/VertVid-$ver.ipa"

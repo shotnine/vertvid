@@ -1,5 +1,5 @@
 import AVFoundation
-import ClipStackCore
+import VertVidCore
 import SwiftUI
 import UIKit
 
@@ -59,7 +59,7 @@ enum ClipError: LocalizedError {
     case exportFailed(String)
     var errorDescription: String? {
         switch self {
-        case let .noVideo(n): return "\(n) has no video track ClipStack can read."
+        case let .noVideo(n): return "\(n) has no video track the app can read."
         case .noClips: return "Add some clips first."
         case let .exportFailed(m): return "Export failed: \(m)"
         }

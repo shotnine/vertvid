@@ -1,4 +1,4 @@
-import ClipStackCore
+import VertVidCore
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -28,7 +28,7 @@ struct ContentView: View {
                     clipsSection
                 }
             }
-            .navigationTitle("ClipStack")
+            .navigationTitle("Vertical Video Editor")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,

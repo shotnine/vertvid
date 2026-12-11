@@ -1,15 +1,15 @@
 // swift-tools-version: 6.0
-// Checks ClipStack's layout math on Linux/macOS: cd Dev && swift run
+// Checks VertVid's layout math on Linux/macOS: cd Dev && swift run
 import PackageDescription
 
 let package = Package(
-    name: "clipstack-dev",
+    name: "vertvid-dev",
     platforms: [.macOS(.v14)],
     dependencies: [.package(path: "..")],
     targets: [
         .executableTarget(
-            name: "clipstack-dev",
-            dependencies: [.product(name: "ClipStackCore", package: "clipstack")]
+            name: "vertvid-dev",
+            dependencies: [.product(name: "VertVidCore", package: "vertvid")]
         ),
     ],
     swiftLanguageModes: [.v5]

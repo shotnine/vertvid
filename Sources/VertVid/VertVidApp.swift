@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct ClipStackApp: App {
+struct VertVidApp: App {
     init() {
         // Clear leftovers from a previous session (imports and exports live in tmp).
         let tmp = FileManager.default.temporaryDirectory

@@ -5,13 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 notes=${1:?usage: ./release.sh notes.md}
 read ver build < <(python3 -c 'import plistlib;d=plistlib.load(open("Support/Info.plist","rb"));print(d["CFBundleShortVersionString"],d["CFBundleVersion"])')
-ipa="xtool/ClipStack-$ver.ipa"
+ipa="xtool/VertVid-$ver.ipa"
 [[ -f "$ipa" ]] || { echo "Missing $ipa: run ./build.sh first"; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Commit your changes first"; exit 1; }
 git push -q
-gh release create "v$ver" "$ipa" --title "ClipStack $ver" --notes-file "$notes"
+gh release create "v$ver" "$ipa" --title "Vertical Video Editor $ver" --notes-file "$notes"
 python3 altstore/update_source.py "$ver" "$build" "$ipa" "$notes"
 git add altstore/source.json
 git commit -q -m "AltStore source: $ver"
 git push -q
-echo "Released $ver. Source: https://raw.githubusercontent.com/shotnine/clipstack/main/altstore/source.json"
+echo "Released $ver. Source: https://raw.githubusercontent.com/shotnine/vertvid/main/altstore/source.json"

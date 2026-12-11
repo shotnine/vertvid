@@ -1,4 +1,4 @@
-import ClipStackCore
+import VertVidCore
 import SwiftUI
 
 /// Trim, mute and frame one clip. The preview shows just this clip on the project's canvas.

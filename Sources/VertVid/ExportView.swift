@@ -1,4 +1,4 @@
-import ClipStackCore
+import VertVidCore
 import Photos
 import SwiftUI
 import UIKit
@@ -55,7 +55,7 @@ struct ExportView: View {
                     case let .exporting(p):
                         VStack(alignment: .leading, spacing: 8) {
                             ProgressView(value: p) { Text("Exporting… \(Int(p * 100))%") }
-                            Text("Keep ClipStack open until it finishes.").font(.footnote).foregroundStyle(.secondary)
+                            Text("Keep Vertical Video Editor open until it finishes.").font(.footnote).foregroundStyle(.secondary)
                         }
                         Button("Cancel", role: .destructive) { exporter.cancel() }
                     case let .done(url):
@@ -124,7 +124,7 @@ struct ExportView: View {
         Task { @MainActor in
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
-                project.error = "ClipStack isn't allowed to add to Photos. You can change this in Settings → ClipStack → Photos, or use Share → Save Video."
+                project.error = "Vertical Video Editor isn’t allowed to add to Photos. You can change this in Settings → Vertical Video Editor → Photos, or use Share → Save Video."
                 return
             }
             do {

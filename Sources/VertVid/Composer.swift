@@ -1,5 +1,5 @@
 import AVFoundation
-import ClipStackCore
+import VertVidCore
 import UIKit
 
 /// Builds the joined timeline: one video track (each clip placed on the canvas by its own transform)
@@ -101,7 +101,7 @@ final class Exporter {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
         try? FileManager.default.removeItem(at: dir) // keep only the newest export around
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("ClipStack \(stamp).mp4")
+        let url = dir.appendingPathComponent("Vertical Video \(stamp).mp4")
 
         session.outputURL = url
         session.outputFileType = .mp4

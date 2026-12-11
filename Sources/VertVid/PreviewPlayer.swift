@@ -1,6 +1,6 @@
 import AVFoundation
 import AVKit
-import ClipStackCore
+import VertVidCore
 import SwiftUI
 
 enum PreviewSeek: Equatable {

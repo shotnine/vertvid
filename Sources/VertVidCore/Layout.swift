@@ -1,4 +1,4 @@
-// Platform-neutral geometry for ClipStack: where each clip lands on the output canvas.
+// Platform-neutral geometry for VertVid: where each clip lands on the output canvas.
 // Uses its own small affine type so it builds and tests on Linux; the app converts it to CGAffineTransform.
 import Foundation
 

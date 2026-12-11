@@ -1,5 +1,5 @@
 version: 1
-bundleID: com.shotnine.clipstack
-product: ClipStack
+bundleID: com.shotnine.vertvid
+product: VertVid
 infoPath: Support/Info.plist
 iconPath: Support/AppIcon.png

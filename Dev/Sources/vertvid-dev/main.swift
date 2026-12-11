@@ -1,4 +1,4 @@
-import ClipStackCore
+import VertVidCore
 import Foundation
 
 var failures = 0
