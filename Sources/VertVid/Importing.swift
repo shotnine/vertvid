@@ -18,7 +18,7 @@ struct PickedMovie: Transferable {
 }
 
 extension Project {
-    func importFromPhotos(_ items: [PhotosPickerItem]) async {
+    func importFromPhotos(_ items: [PhotosPickerItem], asOverlay: Bool = false, at time: Double = 0) async {
         importing += items.count
         var files: [(String, String)] = []
         for (i, item) in items.enumerated() {
@@ -33,10 +33,10 @@ extension Project {
             }
             importing -= 1
         }
-        await add(files: files)
+        await add(files: files, asOverlay: asOverlay, at: time)
     }
 
-    func importFromFiles(_ urls: [URL]) async {
+    func importFromFiles(_ urls: [URL], asOverlay: Bool = false, at time: Double = 0) async {
         var files: [(String, String)] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -44,7 +44,7 @@ extension Project {
             do { files.append((try Media.copyIn(url), url.deletingPathExtension().lastPathComponent)) }
             catch { self.error = "Couldn't copy \(url.lastPathComponent): \(error.localizedDescription)" }
         }
-        await add(files: files)
+        await add(files: files, asOverlay: asOverlay, at: time)
     }
 
     /// Music or other audio from the Files app.

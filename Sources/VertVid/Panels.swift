@@ -291,18 +291,18 @@ struct LooksSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var previews: [FilterKind: UIImage] = [:]
 
-    private var index: Int? { project.edit.clips.firstIndex { $0.id == clipID } }
+    private var index: ClipRef? { project.ref(for: clipID) }
 
     var body: some View {
         NavigationStack {
             if let i = index {
-                let clip = project.edit.clips[i]
+                let clip = project[i]
                 Form {
                     Section("Filter") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(FilterKind.allCases, id: \.self) { f in
-                                    Button { project.edit.clips[i].filter = f } label: {
+                                    Button { project[i].filter = f } label: {
                                         VStack(spacing: 4) {
                                             Group {
                                                 if let img = previews[f] { Image(uiImage: img).resizable().scaledToFill() }
@@ -322,7 +322,7 @@ struct LooksSheet: View {
                             .padding(.vertical, 4)
                         }
                         if clip.filter != .none {
-                            slider("Strength", value: Binding(get: { clip.filterAmount }, set: { project.edit.clips[i].filterAmount = $0 }),
+                            slider("Strength", value: Binding(get: { clip.filterAmount }, set: { project[i].filterAmount = $0 }),
                                    range: 0...1, format: { "\(Int($0 * 100))%" })
                         }
                     }
@@ -334,14 +334,14 @@ struct LooksSheet: View {
                         slider("Warmth", value: adj(i, \.warmth), range: -1...1, format: { String(format: "%+.0f", $0 * 100) })
                         slider("Vignette", value: adj(i, \.vignette), range: 0...2, format: { String(format: "%.0f", $0 * 50) })
                         if !clip.adjust.isDefault {
-                            Button("Reset adjustments") { project.edit.clips[i].adjust = Adjustments() }
+                            Button("Reset adjustments") { project[i].adjust = Adjustments() }
                         }
                     } header: {
                         Text("Adjust")
                     }
 
                     Section {
-                        Picker("Ken Burns", selection: Binding(get: { clip.kenBurns }, set: { project.edit.clips[i].kenBurns = $0 })) {
+                        Picker("Ken Burns", selection: Binding(get: { clip.kenBurns }, set: { project[i].kenBurns = $0 })) {
                             ForEach(KenBurns.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
                     } footer: {
@@ -350,7 +350,7 @@ struct LooksSheet: View {
 
                     Section {
                         Button("Use this look for all clips") {
-                            for j in project.edit.clips.indices {
+                            for j in project.edit.clips.indices where true {
                                 project.edit.clips[j].filter = clip.filter
                                 project.edit.clips[j].filterAmount = clip.filterAmount
                                 project.edit.clips[j].adjust = clip.adjust
@@ -366,9 +366,9 @@ struct LooksSheet: View {
         }
     }
 
-    private func adj(_ i: Int, _ kp: WritableKeyPath<Adjustments, Double>) -> Binding<Double> {
-        Binding(get: { project.edit.clips[i].adjust[keyPath: kp] },
-                set: { v in if project.edit.clips.indices.contains(i) { project.edit.clips[i].adjust[keyPath: kp] = v } })
+    private func adj(_ i: ClipRef, _ kp: WritableKeyPath<Adjustments, Double>) -> Binding<Double> {
+        Binding(get: { project[i].adjust[keyPath: kp] },
+                set: { v in if project.has(i) { project[i].adjust[keyPath: kp] = v } })
     }
 
     private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {

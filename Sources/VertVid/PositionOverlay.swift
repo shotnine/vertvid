@@ -7,7 +7,7 @@ import VertVidCore
 struct PositionOverlay: View {
     @ObservedObject var project: Project
     @ObservedObject var preview: PreviewModel
-    let index: Int
+    let index: ClipRef
     /// Full-size output canvas.
     let canvas: Size2
 
@@ -25,7 +25,7 @@ struct PositionOverlay: View {
             let scale = min(geo.size.width / canvas.w, geo.size.height / canvas.h)
             let rect = CGRect(x: (geo.size.width - canvas.w * scale) / 2, y: (geo.size.height - canvas.h * scale) / 2,
                               width: canvas.w * scale, height: canvas.h * scale)
-            let clip = project.edit.clips[index]
+            let clip = project[index]
             let f = Layout.frame(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
             let active = dragging || pinching
 
@@ -80,10 +80,10 @@ struct PositionOverlay: View {
         }
     }
 
-    private var clip: Clip { project.edit.clips[index] }
+    private var clip: Clip { project[index] }
 
     private func begin() {
-        guard base == nil, project.edit.clips.indices.contains(index) else { return }
+        guard base == nil, project.has(index) else { return }
         // Start from what's on screen, so leaving Auto doesn't make the picture jump.
         base = clip.effectiveLayout(canvas)
         project.interacting = true
@@ -99,8 +99,8 @@ struct PositionOverlay: View {
     }
 
     private func move(dx: Double, dy: Double) {
-        guard var l = base, project.edit.clips.indices.contains(index) else { return }
-        let current = project.edit.clips[index].layout
+        guard var l = base, project.has(index) else { return }
+        let current = project[index].layout
         if !current.auto { l.zoom = current.zoom }
         let scaled = Layout.scaledSize(natural: clip.natural2, preferred: clip.preferred2, layout: l, canvas: canvas)
         var x = (base?.offsetX ?? 0) + dx
@@ -116,17 +116,17 @@ struct PositionOverlay: View {
         snappedY = hitY && abs(sy) < 1e-9
         l.offsetX = x
         l.offsetY = y
-        project.edit.clips[index].layout = l
+        project[index].layout = l
     }
 
     private func zoom(_ magnification: Double) {
-        guard let b = base, project.edit.clips.indices.contains(index) else { return }
-        var l = project.edit.clips[index].layout.auto ? b : project.edit.clips[index].layout
+        guard let b = base, project.has(index) else { return }
+        var l = project[index].layout.auto ? b : project[index].layout
         var z = min(max(b.zoom * magnification, 0.2), 5)
         if abs(z - 1) < 0.03 { z = 1 } // snap back to exact fit/fill
         l.auto = false
         l.zoom = z
-        project.edit.clips[index].layout = l
+        project[index].layout = l
     }
 
     /// Snaps `v` to the nearest target within reach.

@@ -20,6 +20,8 @@ struct ClipRender {
     let filter: FilterKind
     let filterAmount: Double
     let adjust: Adjustments
+    var opacity: Double = 1
+    var box: CanvasBox?
 }
 
 struct TextRender {
@@ -49,17 +51,20 @@ final class VVInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let passthroughTrackID: CMPersistentTrackID = kCMPersistentTrackID_Invalid
 
     let layers: [ClipRender]
+    /// Layer clips drawn on top, bottom first.
+    let overlays: [ClipRender]
     /// When two layers overlap: the transition from layers[0] to layers[1].
     let transition: (kind: TransitionKind, start: Double, duration: Double)?
     let scene: RenderScene
 
-    init(timeRange: CMTimeRange, layers: [ClipRender], transition: (kind: TransitionKind, start: Double, duration: Double)?,
-         scene: RenderScene) {
+    init(timeRange: CMTimeRange, layers: [ClipRender], overlays: [ClipRender] = [],
+         transition: (kind: TransitionKind, start: Double, duration: Double)?, scene: RenderScene) {
         self.timeRange = timeRange
         self.layers = layers
+        self.overlays = overlays
         self.transition = transition
         self.scene = scene
-        requiredSourceTrackIDs = layers.map { NSNumber(value: $0.trackID) }
+        requiredSourceTrackIDs = (layers + overlays).map { NSNumber(value: $0.trackID) }
     }
 }
 
@@ -129,6 +134,16 @@ enum Renderer {
             image = layer(c)
         } else {
             image = scene.background
+        }
+
+        for o in ins.overlays {
+            guard let buffer = source(o.trackID) else { continue }
+            var placed = place(CIImage(cvPixelBuffer: buffer), o, at: t, scene: scene)
+            if let b = o.box {
+                let c = scene.canvas
+                placed = placed.cropped(to: CGRect(x: b.x * c.w, y: (1 - b.y - b.h) * c.h, width: b.w * c.w, height: b.h * c.h))
+            }
+            image = opacity(placed, o.opacity).composited(over: image)
         }
 
         for text in scene.texts {

@@ -8,14 +8,14 @@ struct ClipEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var seek: PreviewSeek = .keep
 
-    private var index: Int? { project.edit.clips.firstIndex { $0.id == clipID } }
+    private var index: ClipRef? { project.ref(for: clipID) }
 
     var body: some View {
         NavigationStack {
             Group {
                 if let i = index { form(i) } else { Text("This clip was removed.").foregroundStyle(.secondary) }
             }
-            .navigationTitle(index.map { project.edit.clips[$0].name } ?? "Clip")
+            .navigationTitle(index.map { project[$0].name } ?? "Clip")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -23,8 +23,8 @@ struct ClipEditor: View {
         }
     }
 
-    private func form(_ i: Int) -> some View {
-        let clip = project.edit.clips[i]
+    private func form(_ i: ClipRef) -> some View {
+        let clip = project[i]
         var single = project.edit
         single.clips = [clip]
         single.texts = []
@@ -41,11 +41,11 @@ struct ClipEditor: View {
 
             Section {
                 TrimRow(title: "Start", value: clip.start, range: 0...clip.duration) { v in
-                    project.edit.clips[i].start = min(max(v, 0), clip.end - minLength)
+                    project[i].start = min(max(v, 0), clip.end - minLength)
                     seek = .start
                 }
                 TrimRow(title: "End", value: clip.end, range: 0...clip.duration) { v in
-                    project.edit.clips[i].end = max(min(v, clip.duration), clip.start + minLength)
+                    project[i].end = max(min(v, clip.duration), clip.start + minLength)
                     seek = .end
                 }
                 HStack {
@@ -56,8 +56,8 @@ struct ClipEditor: View {
                 }
                 if clip.start > 0 || clip.end < clip.duration {
                     Button("Undo trim") {
-                        project.edit.clips[i].start = 0
-                        project.edit.clips[i].end = clip.duration
+                        project[i].start = 0
+                        project[i].end = clip.duration
                         seek = .start
                     }
                 }
@@ -67,7 +67,7 @@ struct ClipEditor: View {
 
             Section {
                 Toggle(isOn: Binding(get: { clip.muted || !clip.hasAudio },
-                                     set: { project.edit.clips[i].muted = $0; seek = .keep })) {
+                                     set: { project[i].muted = $0; seek = .keep })) {
                     Label("Mute this clip", systemImage: "speaker.slash")
                 }
                 .disabled(!clip.hasAudio)
@@ -79,7 +79,7 @@ struct ClipEditor: View {
                             Text("\(Int((clip.volume * 100).rounded()))%").foregroundStyle(.secondary).monospacedDigit()
                         }
                         Slider(value: Binding(get: { Double(clip.volume) },
-                                              set: { project.edit.clips[i].volume = Float($0); seek = .keep }), in: 0...1)
+                                              set: { project[i].volume = Float($0); seek = .keep }), in: 0...1)
                     }
                 }
             } header: {
@@ -93,7 +93,7 @@ struct ClipEditor: View {
             }
 
             Section {
-                Picker("Speed", selection: Binding(get: { clip.speed }, set: { project.edit.clips[i].speed = $0; seek = .start })) {
+                Picker("Speed", selection: Binding(get: { clip.speed }, set: { project[i].speed = $0; seek = .start })) {
                     ForEach([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { Text(speedLabel($0)).tag($0) }
                 }
                 HStack {
@@ -110,11 +110,11 @@ struct ClipEditor: View {
             Section {
                 Picker("Framing", selection: Binding(get: { clip.layout.auto ? 0 : (clip.layout.mode == .fit ? 1 : 2) },
                                                      set: { choice in
-                    var l = project.edit.clips[i].layout
+                    var l = project[i].layout
                     if choice == 0 { l.resetFraming() } else {
                         l.auto = false; l.mode = choice == 1 ? .fit : .fill; l.zoom = 1; l.offsetX = 0; l.offsetY = 0
                     }
-                    project.edit.clips[i].layout = l
+                    project[i].layout = l
                     seek = .keep
                 })) {
                     Text("Auto").tag(0)
@@ -168,8 +168,8 @@ struct ClipEditor: View {
         }
     }
 
-    private func change(_ i: Int, _ body: (inout ClipLayout) -> Void) {
-        body(&project.edit.clips[i].layout)
+    private func change(_ i: ClipRef, _ body: (inout ClipLayout) -> Void) {
+        body(&project[i].layout)
         seek = .keep
     }
 
@@ -179,13 +179,13 @@ struct ClipEditor: View {
     }
 
     /// 3×3 pad: tap to line the picture up with that edge, corner or the centre.
-    private func alignPad(_ i: Int, canvas: Size2) -> some View {
+    private func alignPad(_ i: ClipRef, canvas: Size2) -> some View {
         let edges: [[(AlignEdge, AlignEdge)]] = [
             [(.left, .top), (.centerX, .top), (.right, .top)],
             [(.left, .centerY), (.centerX, .centerY), (.right, .centerY)],
             [(.left, .bottom), (.centerX, .bottom), (.right, .bottom)],
         ]
-        let clip = project.edit.clips[i]
+        let clip = project[i]
         let l = clip.effectiveLayout(canvas)
         let scaled = clip.scaledSize(canvas)
         return Grid(horizontalSpacing: 4, verticalSpacing: 4) {
@@ -199,7 +199,7 @@ struct ClipEditor: View {
                         Button {
                             var n = l
                             n.offsetX = ox; n.offsetY = oy
-                            project.edit.clips[i].layout = n
+                            project[i].layout = n
                             seek = .keep
                         } label: {
                             RoundedRectangle(cornerRadius: 4)
@@ -215,8 +215,8 @@ struct ClipEditor: View {
     }
 
     private func layoutSlider(_ title: String, value: WritableKeyPath<ClipLayout, Double>, range: ClosedRange<Double>,
-                              i: Int, canvas: Size2, format: @escaping (Double) -> String) -> some View {
-        let current = project.edit.clips[i].effectiveLayout(canvas)[keyPath: value]
+                              i: ClipRef, canvas: Size2, format: @escaping (Double) -> String) -> some View {
+        let current = project[i].effectiveLayout(canvas)[keyPath: value]
         return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(title)
@@ -225,11 +225,11 @@ struct ClipEditor: View {
             }
             .font(.subheadline)
             Slider(value: Binding(get: { current }, set: { v in
-                guard project.edit.clips.indices.contains(i) else { return }
+                guard project.has(i) else { return }
                 // Start from what's shown so leaving Auto doesn't jump.
-                var l = project.edit.clips[i].effectiveLayout(canvas)
+                var l = project[i].effectiveLayout(canvas)
                 l[keyPath: value] = v
-                project.edit.clips[i].layout = l
+                project[i].layout = l
                 seek = .keep
             }), in: range)
         }

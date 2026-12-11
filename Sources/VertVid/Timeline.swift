@@ -3,35 +3,68 @@ import SwiftUI
 import UIKit
 import VertVidCore
 
-/// iMovie-style timeline: a fixed playhead in the middle over a video lane (filmstrips with transition buttons
-/// at each cut), a text lane and an audio lane. Drag to scrub, pinch to zoom, tap to select, drag yellow handles
-/// to trim, drag a selected text or audio bar to move it.
+/// An item picked up from the timeline (touch and hold), and where the trash is.
+@MainActor
+final class TimelineDragState: ObservableObject {
+    @Published var item: Selection?
+    @Published var location: CGPoint?
+    /// The trash zone, in the "editor" coordinate space.
+    @Published var trashFrame: CGRect = .zero
+    var overTrash: Bool { location.map { trashFrame.insetBy(dx: -12, dy: -12).contains($0) } ?? false }
+}
+
+/// iMovie-style timeline: a fixed playhead in the middle over (top to bottom) video layer lanes, the main video
+/// lane with transition buttons at each cut, text lanes and audio lanes.
+/// Drag sideways to scrub, swipe down on a clip to split it, pinch to zoom, tap to select, drag yellow handles
+/// to trim, drag a selected bar to move it (up/down changes lane), touch and hold to pick anything up
+/// (drop on the trash to delete, elsewhere on the video lane to reorder, above it to make a layer).
 struct TimelineStrip: View {
     @ObservedObject var project: Project
     @ObservedObject var preview: PreviewModel
+    @ObservedObject var dragState: TimelineDragState
     /// Zoom: points per timeline second.
     @Binding var pps: Double
     var onTransition: (Int) -> Void
+    var onMessage: (String) -> Void
 
     @State private var scrubFrom: Double?
+    @State private var gestureMode: GestureMode = .undecided
     @State private var pinchFrom: Double?
     @State private var drag: BarDrag?
+    @State private var stripFrame: CGRect = .zero
+
+    private enum GestureMode { case undecided, scrub, swipe }
 
     private let rulerHeight: CGFloat = 18
     private let rowHeight: CGFloat = 56
+    private let layerHeight: CGFloat = 38
     private let laneHeight: CGFloat = 26
+    private let gap: CGFloat = 4
     static let minPPS = 4.0, maxPPS = 600.0
+    static let maxLanes = 6
 
     /// Values captured when a handle or bar drag begins.
     private struct BarDrag {
-        var a = 0.0, b = 0.0, c = 0.0, time = 0.0
+        var a = 0.0, b = 0.0, c = 0.0, time = 0.0, lane = 0
     }
 
-    private var showText: Bool { !project.edit.texts.isEmpty }
-    private var showAudio: Bool { !project.edit.audio.isEmpty }
-    private var height: CGFloat {
-        rulerHeight + 6 + rowHeight + (showText ? laneHeight + 4 : 0) + (showAudio ? laneHeight + 4 : 0) + 8
-    }
+    // MARK: Lane geometry
+
+    private var layerLanes: Int { project.edit.overlays.isEmpty ? 0 : (project.edit.overlays.map(\.lane).max() ?? 0) + 1 }
+    private var textLanes: Int { project.edit.texts.isEmpty ? 0 : (project.edit.texts.map(\.lane).max() ?? 0) + 1 }
+    private var audioLanes: Int { project.edit.audio.isEmpty ? 0 : (project.edit.audio.map(\.lane).max() ?? 0) + 1 }
+    /// While a main clip is picked up, leave room above it to drop it as a layer.
+    private var dropRoom: CGFloat { (dragState.item.map { if case .clip = $0 { return true } else { return false } } ?? false) && layerLanes == 0 ? layerHeight + gap : 0 }
+
+    private var layersTop: CGFloat { rulerHeight + 6 }
+    private var videoY: CGFloat { layersTop + CGFloat(layerLanes) * (layerHeight + gap) + dropRoom }
+    private var textTop: CGFloat { videoY + rowHeight + gap }
+    private var audioTop: CGFloat { textTop + CGFloat(textLanes) * (laneHeight + gap) }
+    private var height: CGFloat { audioTop + CGFloat(audioLanes) * (laneHeight + gap) + 6 }
+
+    private func layerY(_ lane: Int) -> CGFloat { layersTop + CGFloat(layerLanes - 1 - lane) * (layerHeight + gap) }
+    private func textY(_ lane: Int) -> CGFloat { textTop + CGFloat(lane) * (laneHeight + gap) }
+    private func audioY(_ lane: Int) -> CGFloat { audioTop + CGFloat(lane) * (laneHeight + gap) }
 
     var body: some View {
         GeometryReader { geo in
@@ -39,18 +72,23 @@ struct TimelineStrip: View {
             let mid = width / 2
             let time = preview.time
             let x: (Double) -> Double = { mid + ($0 - time) * pps }
-            let videoY = rulerHeight + 6
-            let textY = videoY + rowHeight + 4
-            let audioY = textY + (showText ? laneHeight + 4 : 0)
 
             ZStack(alignment: .topLeading) {
                 Color(.systemBackground).contentShape(Rectangle())
                     .onTapGesture { project.selection = nil }
 
                 ruler(width: width, mid: mid, time: time)
-                videoLane(width: width, x: x, y: videoY)
-                if showText { textLane(width: width, x: x, y: textY) }
-                if showAudio { audioLane(width: width, x: x, y: audioY) }
+                if dropRoom > 0 {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .overlay(Text("Drop here for a layer").font(.caption2).foregroundStyle(Color.accentColor))
+                        .frame(width: width - 16, height: layerHeight)
+                        .offset(x: 8, y: layersTop)
+                }
+                layerLanesView(width: width, x: x)
+                videoLane(width: width, x: x)
+                textLanesView(width: width, x: x)
+                audioLanesView(width: width, x: x)
 
                 // Playhead.
                 Rectangle()
@@ -63,7 +101,7 @@ struct TimelineStrip: View {
             .frame(width: width, height: geo.size.height, alignment: .topLeading)
             .clipped()
             .contentShape(Rectangle())
-            .gesture(scrubGesture(total: project.edit.totalDuration))
+            .gesture(scrubGesture(total: project.edit.totalDuration, mid: mid))
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { v in
@@ -72,14 +110,17 @@ struct TimelineStrip: View {
                     }
                     .onEnded { _ in pinchFrom = nil }
             )
+            .onAppear { stripFrame = geo.frame(in: .named("editor")) }
+            .onChange(of: geo.frame(in: .named("editor"))) { _, f in stripFrame = f }
         }
         .frame(height: height)
+        .animation(.easeOut(duration: 0.15), value: dropRoom)
     }
 
-    // MARK: Video lane
+    // MARK: Main video lane
 
     @ViewBuilder
-    private func videoLane(width: Double, x: @escaping (Double) -> Double, y: Double) -> some View {
+    private func videoLane(width: Double, x: @escaping (Double) -> Double) -> some View {
         let clips = project.edit.clips
         let places = project.edit.placements
         ForEach(Array(clips.enumerated()), id: \.element.id) { i, clip in
@@ -91,15 +132,17 @@ struct TimelineStrip: View {
                 ClipFilm(clip: clip, width: w, height: rowHeight, pps: pps, timeOffset: pl.overlapIn / 2,
                          visible: (-left - 20)...(width - left + 20), selected: selected)
                     .frame(width: w, height: rowHeight)
+                    .opacity(dragState.item == .clip(clip.id) ? 0.35 : 1)
                     .contentShape(Rectangle())
                     .onTapGesture { select(.clip(clip.id), from: pl.start, length: pl.length) }
+                    .simultaneousGesture(pickUp(.clip(clip.id)))
                     .overlay(alignment: .leading) {
                         if selected { handle(height: rowHeight) { trimClip(i, left: true, dx: $0) } end: { trimClipEnded(i, left: true) } }
                     }
                     .overlay(alignment: .trailing) {
                         if selected { handle(height: rowHeight) { trimClip(i, left: false, dx: $0) } end: { trimClipEnded(i, left: false) } }
                     }
-                    .offset(x: left, y: y)
+                    .offset(x: left, y: videoY)
             }
         }
         // Transition buttons at each cut.
@@ -116,16 +159,47 @@ struct TimelineStrip: View {
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.black.opacity(0.4), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .offset(x: cx - 11, y: y + rowHeight / 2 - 11)
+                .offset(x: cx - 11, y: videoY + rowHeight / 2 - 11)
                 .accessibilityLabel("Transition")
             }
         }
     }
 
-    // MARK: Text and audio lanes
+    // MARK: Layer, text and audio lanes
 
     @ViewBuilder
-    private func textLane(width: Double, x: @escaping (Double) -> Double, y: Double) -> some View {
+    private func layerLanesView(width: Double, x: @escaping (Double) -> Double) -> some View {
+        ForEach(Array(project.edit.overlays.enumerated()), id: \.element.id) { i, clip in
+            let left = x(clip.at)
+            let w = max(clip.timelineDuration * pps, 6)
+            if left + w > -40, left < width + 40 {
+                let selected = project.selection == .overlay(clip.id)
+                ClipFilm(clip: clip, width: w, height: layerHeight, pps: pps, timeOffset: 0,
+                         visible: (-left - 20)...(width - left + 20), selected: selected)
+                    .frame(width: w, height: layerHeight)
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "square.2.layers.3d.top.filled").font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white).padding(3).background(.black.opacity(0.5), in: Circle()).padding(3)
+                            .allowsHitTesting(false)
+                    }
+                    .opacity(dragState.item == .overlay(clip.id) ? 0.35 : 1)
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(.overlay(clip.id), from: clip.at, length: clip.timelineDuration) }
+                    .highPriorityGesture(moveGesture { moveOverlay(i, $0) }, including: selected ? .all : .subviews)
+                    .simultaneousGesture(pickUp(.overlay(clip.id)))
+                    .overlay(alignment: .leading) {
+                        if selected { handle(height: layerHeight) { trimOverlay(i, left: true, dx: $0) } end: { endDrag() } }
+                    }
+                    .overlay(alignment: .trailing) {
+                        if selected { handle(height: layerHeight) { trimOverlay(i, left: false, dx: $0) } end: { endDrag() } }
+                    }
+                    .offset(x: left, y: layerY(clip.lane))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func textLanesView(width: Double, x: @escaping (Double) -> Double) -> some View {
         ForEach(Array(project.edit.texts.enumerated()), id: \.element.id) { i, item in
             let left = x(item.start)
             let w = max(item.length * pps, 6)
@@ -133,21 +207,23 @@ struct TimelineStrip: View {
                 let selected = project.selection == .text(item.id)
                 LaneBar(title: item.text.replacingOccurrences(of: "\n", with: " "), icon: "textformat",
                         color: .purple, width: w, height: laneHeight, selected: selected)
+                    .opacity(dragState.item == .text(item.id) ? 0.35 : 1)
                     .onTapGesture { select(.text(item.id), from: item.start, length: item.length) }
-                    .highPriorityGesture(moveGesture(enabled: selected) { moveText(i, dx: $0) })
+                    .highPriorityGesture(moveGesture { moveText(i, $0) }, including: selected ? .all : .subviews)
+                    .simultaneousGesture(pickUp(.text(item.id)))
                     .overlay(alignment: .leading) {
                         if selected { handle(height: laneHeight) { trimText(i, left: true, dx: $0) } end: { endDrag() } }
                     }
                     .overlay(alignment: .trailing) {
                         if selected { handle(height: laneHeight) { trimText(i, left: false, dx: $0) } end: { endDrag() } }
                     }
-                    .offset(x: left, y: y)
+                    .offset(x: left, y: textY(item.lane))
             }
         }
     }
 
     @ViewBuilder
-    private func audioLane(width: Double, x: @escaping (Double) -> Double, y: Double) -> some View {
+    private func audioLanesView(width: Double, x: @escaping (Double) -> Double) -> some View {
         ForEach(Array(project.edit.audio.enumerated()), id: \.element.id) { i, item in
             let left = x(item.start)
             let w = max(item.length * pps, 6)
@@ -155,15 +231,17 @@ struct TimelineStrip: View {
                 let selected = project.selection == .audio(item.id)
                 LaneBar(title: item.name, icon: item.kind.icon, color: item.kind == .voice ? .orange : .green,
                         width: w, height: laneHeight, selected: selected)
+                    .opacity(dragState.item == .audio(item.id) ? 0.35 : 1)
                     .onTapGesture { select(.audio(item.id), from: item.start, length: item.length) }
-                    .highPriorityGesture(moveGesture(enabled: selected) { moveAudio(i, dx: $0) })
+                    .highPriorityGesture(moveGesture { moveAudio(i, $0) }, including: selected ? .all : .subviews)
+                    .simultaneousGesture(pickUp(.audio(item.id)))
                     .overlay(alignment: .leading) {
                         if selected { handle(height: laneHeight) { trimAudio(i, left: true, dx: $0) } end: { endDrag() } }
                     }
                     .overlay(alignment: .trailing) {
                         if selected { handle(height: laneHeight) { trimAudio(i, left: false, dx: $0) } end: { endDrag() } }
                     }
-                    .offset(x: left, y: y)
+                    .offset(x: left, y: audioY(item.lane))
             }
         }
     }
@@ -181,17 +259,30 @@ struct TimelineStrip: View {
         }
     }
 
-    // MARK: Scrubbing
+    // MARK: Scrubbing and swipe-to-split
 
-    private func scrubGesture(total: Double) -> some Gesture {
+    private func scrubGesture(total: Double, mid: Double) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
-                guard drag == nil, pinchFrom == nil else { return }
+                guard drag == nil, pinchFrom == nil, dragState.item == nil else { return }
+                if gestureMode == .undecided {
+                    let dx = abs(v.translation.width), dy = v.translation.height
+                    guard max(dx, abs(dy)) > 6 else { return }
+                    // Mostly downward on a clip = split; anything else scrubs.
+                    let onClip = v.startLocation.y >= layersTop && v.startLocation.y <= videoY + rowHeight
+                    gestureMode = dy > dx * 1.3 && onClip ? .swipe : .scrub
+                }
+                guard gestureMode == .scrub else { return }
                 if scrubFrom == nil { scrubFrom = preview.time; preview.pause() }
                 let t = min(max(scrubFrom! - v.translation.width / pps, 0), total)
                 preview.seek(to: t, exact: false)
             }
             .onEnded { v in
+                defer { gestureMode = .undecided }
+                if gestureMode == .swipe {
+                    if v.translation.height > 28 { swipeSplit(at: preview.time + (v.startLocation.x - mid) / pps, y: v.startLocation.y) }
+                    return
+                }
                 guard let from = scrubFrom else { return }
                 scrubFrom = nil
                 let flick = (v.predictedEndTranslation.width - v.translation.width) * 0.4
@@ -199,6 +290,77 @@ struct TimelineStrip: View {
                 withAnimation(.easeOut(duration: 0.25)) { preview.time = t }
                 preview.seek(to: t)
             }
+    }
+
+    private func swipeSplit(at t: Double, y: CGFloat) {
+        preview.pause()
+        let ok: Bool
+        if y < videoY, let i = project.edit.overlays.lastIndex(where: { t > $0.at && t < $0.atEnd && y >= layerY($0.lane) && y <= layerY($0.lane) + layerHeight }) {
+            ok = project.splitOverlay(i, at: t)
+        } else {
+            ok = project.split(at: t)
+        }
+        if ok {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            withAnimation(.easeOut(duration: 0.2)) { preview.time = t }
+            preview.seek(to: t)
+            onMessage("Split")
+        } else {
+            onMessage("Too close to the edge of a clip to split")
+        }
+    }
+
+    // MARK: Pick up, move to trash, reorder
+
+    private func pickUp(_ item: Selection) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("editor")))
+            .onChanged { value in
+                switch value {
+                case .first(true):
+                    if dragState.item == nil {
+                        dragState.item = item
+                        dragState.location = nil
+                        preview.pause()
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                case let .second(true, d?):
+                    if dragState.item == nil { dragState.item = item }
+                    let wasOver = dragState.overTrash
+                    dragState.location = d.location
+                    if dragState.overTrash != wasOver { UISelectionFeedbackGenerator().selectionChanged() }
+                default: break
+                }
+            }
+            .onEnded { value in
+                defer { dragState.item = nil; dragState.location = nil }
+                guard case let .second(true, d?) = value, let item = dragState.item else { return }
+                drop(item, at: d.location)
+            }
+    }
+
+    private func drop(_ item: Selection, at p: CGPoint) {
+        if dragState.overTrash {
+            project.delete(item)
+            preview.time = min(preview.time, project.edit.totalDuration)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            onMessage("Deleted")
+            return
+        }
+        let local = CGPoint(x: p.x - stripFrame.minX, y: p.y - stripFrame.minY)
+        guard local.y > 0, local.y < stripFrame.height, local.x > 0, local.x < stripFrame.width else { return }
+        let t = max(0, preview.time + (local.x - stripFrame.width / 2) / pps)
+        let onVideo = local.y >= videoY - 8 && local.y <= videoY + rowHeight + 8
+        let aboveVideo = local.y < videoY - 8
+        switch item {
+        case let .clip(id):
+            if onVideo { project.moveClip(id, to: t) }
+            else if aboveVideo { project.moveToOverlay(id, at: t); onMessage("Moved to a layer") }
+        case let .overlay(id):
+            if onVideo { project.moveToMain(id, at: t); onMessage("Moved into the main video") }
+        case .text, .audio:
+            break
+        }
     }
 
     // MARK: Handles and bar drags
@@ -217,10 +379,10 @@ struct TimelineStrip: View {
         )
     }
 
-    private func moveGesture(enabled: Bool, _ change: @escaping (Double) -> Void) -> some Gesture {
-        DragGesture(minimumDistance: enabled ? 3 : 100_000, coordinateSpace: .global)
-            .onChanged { if enabled { change($0.translation.width) } }
-            .onEnded { _ in if enabled { endDrag() } }
+    private func moveGesture(_ change: @escaping (CGSize) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { if dragState.item == nil { change($0.translation) } }
+            .onEnded { _ in endDrag() }
     }
 
     private func beginDrag(_ d: BarDrag) {
@@ -233,6 +395,11 @@ struct TimelineStrip: View {
     private func endDrag() {
         drag = nil
         project.interacting = false
+    }
+
+    private func laneShift(_ base: Int, _ dy: Double, step: CGFloat, up: Bool) -> Int {
+        let steps = Int((dy / Double(step)).rounded())
+        return min(max(base + (up ? -steps : steps), 0), Self.maxLanes - 1)
     }
 
     private func trimClip(_ i: Int, left: Bool, dx: Double) {
@@ -260,12 +427,38 @@ struct TimelineStrip: View {
         preview.seek(to: t)
     }
 
-    private func moveText(_ i: Int, dx: Double) {
+    private func moveOverlay(_ i: Int, _ tr: CGSize) {
+        guard project.edit.overlays.indices.contains(i) else { return }
+        let c = project.edit.overlays[i]
+        beginDrag(BarDrag(a: c.at, lane: c.lane))
+        guard let d = drag else { return }
+        project.edit.overlays[i].at = min(max(d.a + tr.width / pps, 0), max(project.edit.totalDuration - 0.1, 0))
+        project.edit.overlays[i].lane = laneShift(d.lane, tr.height, step: layerHeight + gap, up: true)
+    }
+
+    private func trimOverlay(_ i: Int, left: Bool, dx: Double) {
+        guard project.edit.overlays.indices.contains(i) else { return }
+        let c = project.edit.overlays[i]
+        beginDrag(BarDrag(a: c.start, b: c.end, c: c.at))
+        guard let d = drag else { return }
+        if left {
+            // Trim the front; the end stays where it is on the timeline.
+            let lo = max(0, d.a - d.c * c.speed)
+            let s = min(max(d.a + dx / pps * c.speed, lo), d.b - TimelineMath.minLength)
+            project.edit.overlays[i].start = s
+            project.edit.overlays[i].at = d.c + (s - d.a) / c.speed
+        } else {
+            project.edit.overlays[i].end = min(max(d.b + dx / pps * c.speed, d.a + TimelineMath.minLength), c.duration)
+        }
+    }
+
+    private func moveText(_ i: Int, _ tr: CGSize) {
         guard project.edit.texts.indices.contains(i) else { return }
         let it = project.edit.texts[i]
-        beginDrag(BarDrag(a: it.start, b: it.length))
+        beginDrag(BarDrag(a: it.start, b: it.length, lane: it.lane))
         guard let d = drag else { return }
-        project.edit.texts[i].start = min(max(d.a + dx / pps, 0), max(project.edit.totalDuration - it.length, 0))
+        project.edit.texts[i].start = min(max(d.a + tr.width / pps, 0), max(project.edit.totalDuration - it.length, 0))
+        project.edit.texts[i].lane = laneShift(d.lane, tr.height, step: laneHeight + gap, up: false)
     }
 
     private func trimText(_ i: Int, left: Bool, dx: Double) {
@@ -282,12 +475,13 @@ struct TimelineStrip: View {
         }
     }
 
-    private func moveAudio(_ i: Int, dx: Double) {
+    private func moveAudio(_ i: Int, _ tr: CGSize) {
         guard project.edit.audio.indices.contains(i) else { return }
         let it = project.edit.audio[i]
-        beginDrag(BarDrag(a: it.start, b: it.length))
+        beginDrag(BarDrag(a: it.start, b: it.length, lane: it.lane))
         guard let d = drag else { return }
-        project.edit.audio[i].start = min(max(d.a + dx / pps, 0), max(project.edit.totalDuration - 0.1, 0))
+        project.edit.audio[i].start = min(max(d.a + tr.width / pps, 0), max(project.edit.totalDuration - 0.1, 0))
+        project.edit.audio[i].lane = laneShift(d.lane, tr.height, step: laneHeight + gap, up: false)
     }
 
     private func trimAudio(_ i: Int, left: Bool, dx: Double) {
@@ -332,6 +526,70 @@ struct TimelineStrip: View {
         let s = t - Double(m * 60)
         if step < 1 { return m > 0 ? String(format: "%d:%04.1f", m, s) : String(format: "%.1f", s) }
         return String(format: "%d:%02d", m, Int(s.rounded()))
+    }
+}
+
+/// Shown in place of the tool bar while something is picked up from the timeline.
+struct TrashZone: View {
+    @ObservedObject var dragState: TimelineDragState
+
+    var body: some View {
+        let over = dragState.overTrash
+        HStack(spacing: 10) {
+            Image(systemName: over ? "trash.fill" : "trash")
+                .font(.system(size: over ? 26 : 22, weight: .semibold))
+            Text(over ? "Release to delete" : "Drag here to delete")
+                .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(over ? Color.white : Color.red)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(over ? Color.red : Color.red.opacity(0.12))
+        .animation(.easeOut(duration: 0.12), value: over)
+        .background(
+            GeometryReader { g in
+                Color.clear
+                    .onAppear { dragState.trashFrame = g.frame(in: .named("editor")) }
+                    .onChange(of: g.frame(in: .named("editor"))) { _, f in dragState.trashFrame = f }
+            }
+        )
+    }
+}
+
+/// The picked-up item, following the finger.
+struct DragGhost: View {
+    @ObservedObject var project: Project
+    @ObservedObject var dragState: TimelineDragState
+
+    var body: some View {
+        if let item = dragState.item, let p = dragState.location {
+            ghost(item)
+                .scaleEffect(dragState.overTrash ? 0.8 : 1)
+                .opacity(dragState.overTrash ? 0.6 : 0.95)
+                .shadow(radius: 6)
+                .position(x: p.x, y: p.y - 30)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private func ghost(_ item: Selection) -> some View {
+        switch item {
+        case let .clip(id), let .overlay(id):
+            if let ref = project.ref(for: id) {
+                let c = project[ref]
+                ThumbTile(url: c.url, time: min(c.start + 0.5, c.end))
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.yellow, lineWidth: 2))
+            }
+        case let .text(id):
+            if let t = project.edit.texts.first(where: { $0.id == id }) {
+                LaneBar(title: t.text, icon: "textformat", color: .purple, width: 140, height: 28, selected: true)
+            }
+        case let .audio(id):
+            if let a = project.edit.audio.first(where: { $0.id == id }) {
+                LaneBar(title: a.name, icon: a.kind.icon, color: .green, width: 140, height: 28, selected: true)
+            }
+        }
     }
 }
 

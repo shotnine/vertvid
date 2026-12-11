@@ -7,14 +7,16 @@ struct EditTarget: Identifiable { let id: UUID }
 struct CutTarget: Identifiable { let id: Int }
 
 enum FileImport: Identifiable {
-    case videos, music
-    var id: Int { self == .videos ? 0 : 1 }
+    case videos, layers, music
+    var id: Int { self == .videos ? 0 : self == .layers ? 1 : 2 }
 }
 
 /// The editor: preview on top, transport, timeline, and a tool bar that changes with the selection.
 struct ContentView: View {
     @StateObject private var project = Project()
     @StateObject private var preview = PreviewModel()
+    @StateObject private var dragState = TimelineDragState()
+    @State private var photosAsLayer = false
     @State private var pps: Double = 40
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var soundtrackItem: PhotosPickerItem?
@@ -58,8 +60,9 @@ struct ContentView: View {
                       selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
+            let asLayer = photosAsLayer, at = preview.time
             Task {
-                await project.importFromPhotos(items)
+                await project.importFromPhotos(items, asOverlay: asLayer, at: at)
                 photoItems = []
             }
         }
@@ -97,7 +100,7 @@ struct ContentView: View {
             let at = preview.time
             Task {
                 if kind == .music, let url = urls.first { await project.importMusic(url, at: at) }
-                else { await project.importFromFiles(urls) }
+                else { await project.importFromFiles(urls, asOverlay: kind == .layers, at: at) }
             }
         case let .failure(err):
             project.error = err.localizedDescription
@@ -117,10 +120,17 @@ struct ContentView: View {
         return VStack(spacing: 0) {
             previewArea(canvas: canvas, small: small)
             transport
-            TimelineStrip(project: project, preview: preview, pps: $pps) { transitionCut = CutTarget(id: $0) }
+            TimelineStrip(project: project, preview: preview, dragState: dragState, pps: $pps,
+                          onTransition: { transitionCut = CutTarget(id: $0) }, onMessage: { flash($0) })
             Divider()
-            toolStrip
+            if dragState.item != nil {
+                TrashZone(dragState: dragState).frame(height: 64)
+            } else {
+                toolStrip
+            }
         }
+        .coordinateSpace(name: "editor")
+        .overlay { DragGhost(project: project, dragState: dragState) }
     }
 
     private func previewArea(canvas: Size2, small: Size2) -> some View {
@@ -156,8 +166,8 @@ struct ContentView: View {
     }
 
     @ViewBuilder private func previewOverlay(canvas: Size2) -> some View {
-        if let i = project.selectedClipIndex {
-            PositionOverlay(project: project, preview: preview, index: i, canvas: canvas)
+        if let ref = project.selectedClipRef {
+            PositionOverlay(project: project, preview: preview, index: ref, canvas: canvas)
         } else if let i = project.selectedTextIndex {
             TextOverlay(project: project, preview: preview, index: i, canvas: canvas) {
                 editingText = EditTarget(id: project.edit.texts[i].id)
@@ -207,6 +217,8 @@ struct ContentView: View {
             HStack(spacing: 4) {
                 if let i = project.selectedClipIndex {
                     clipTools(i)
+                } else if let i = project.selectedOverlayIndex {
+                    layerTools(i)
                 } else if let i = project.selectedTextIndex {
                     textTools(i)
                 } else if let i = project.selectedAudioIndex {
@@ -224,8 +236,14 @@ struct ContentView: View {
     @ViewBuilder private var projectTools: some View {
         Tool("Split", "scissors") { split() }
         Menu {
-            Button { showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
-            Button { fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
+            Section("Main video") {
+                Button { photosAsLayer = false; showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
+                Button { fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
+            }
+            Section("Layer at the playhead (picture in picture)") {
+                Button { photosAsLayer = true; showPhotos = true } label: { Label("Layer from Photos", systemImage: "square.2.layers.3d.top.filled") }
+                Button { fileImport = .layers } label: { Label("Layer from Files", systemImage: "square.2.layers.3d") }
+            }
         } label: { ToolLabel(title: "Add Clip", icon: "plus.rectangle.on.rectangle") }
         Tool("Text", "textformat") {
             preview.pause()
@@ -265,11 +283,86 @@ struct ContentView: View {
         Tool("Rotate", "rotate.right") {
             project.edit.clips[i].layout.quarterTurns = (clip.layout.quarterTurns + 1) % 4
         }
+        Tool("To Layer", "square.2.layers.3d.top.filled") { project.moveToOverlay(clip.id) }
         Tool("Duplicate", "plus.square.on.square") { project.duplicate(clip) }
         Tool("Delete", "trash", tint: .red) {
             project.remove(clip)
             preview.time = min(preview.time, project.edit.totalDuration)
         }
+    }
+
+    @ViewBuilder private func layerTools(_ i: Int) -> some View {
+        let clip = project.edit.overlays[i]
+        Tool("Done", "checkmark.circle") { project.selection = nil }
+        Tool("Split", "scissors") {
+            preview.pause()
+            flash(project.splitOverlay(i, at: preview.time) ? "Split" : "Move the playhead into the layer clip to split it")
+        }
+        Tool("Adjust", "slider.horizontal.3") { adjusting = EditTarget(id: clip.id) }
+        Tool("Look", "camera.filters", tint: hasLook(clip) ? .accentColor : nil) { looks = EditTarget(id: clip.id) }
+        Menu {
+            Button { pip(i, x: 0.22, y: -0.24) } label: { Label("Picture in picture", systemImage: "pip") }
+            Button { pip(i, x: -0.22, y: -0.24) } label: { Label("Top left", systemImage: "arrow.up.left") }
+            Button { pip(i, x: 0.22, y: -0.24) } label: { Label("Top right", systemImage: "arrow.up.right") }
+            Button { pip(i, x: -0.22, y: 0.24) } label: { Label("Bottom left", systemImage: "arrow.down.left") }
+            Button { pip(i, x: 0.22, y: 0.24) } label: { Label("Bottom right", systemImage: "arrow.down.right") }
+            Divider()
+            Button { splitScreen(i, .topHalf) } label: { Label("Split screen: top", systemImage: "rectangle.tophalf.filled") }
+            Button { splitScreen(i, .bottomHalf) } label: { Label("Split screen: bottom", systemImage: "rectangle.bottomhalf.filled") }
+            Button { splitScreen(i, .leftHalf) } label: { Label("Split screen: left", systemImage: "rectangle.lefthalf.filled") }
+            Button { splitScreen(i, .rightHalf) } label: { Label("Split screen: right", systemImage: "rectangle.righthalf.filled") }
+            Button {
+                project.edit.overlays[i].layout.resetFraming()
+                project.edit.overlays[i].box = nil
+            } label: { Label("Full frame", systemImage: "rectangle.fill") }
+        } label: { ToolLabel(title: "Place", icon: "pip") }
+        Menu {
+            ForEach([1.0, 0.75, 0.5, 0.25], id: \.self) { v in
+                Button { project.edit.overlays[i].opacity = v } label: { check("\(Int(v * 100))%", abs(clip.opacity - v) < 0.01) }
+            }
+        } label: { ToolLabel(title: clip.opacity < 1 ? "\(Int(clip.opacity * 100))%" : "Opacity", icon: "circle.lefthalf.filled") }
+        Menu {
+            Button { project.edit.overlays[i].muted.toggle() } label: {
+                Label(clip.muted ? "Unmute" : "Mute", systemImage: clip.muted ? "speaker.wave.2" : "speaker.slash")
+            }
+            ForEach([1.0, 0.5, 0.25], id: \.self) { v in
+                Button { project.edit.overlays[i].volume = Float(v); project.edit.overlays[i].muted = false } label: {
+                    check("\(Int(v * 100))%", !clip.muted && abs(Double(clip.volume) - v) < 0.01)
+                }
+            }
+        } label: {
+            ToolLabel(title: clip.muted ? "Muted" : "Volume", icon: clip.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                      tint: clip.muted ? .orange : nil)
+        }
+        .disabled(!clip.hasAudio)
+        Tool("To Main", "rectangle.stack") { project.moveToMain(clip.id, at: preview.time) }
+        Tool("Duplicate", "plus.square.on.square") { project.duplicateOverlay(clip) }
+        Tool("Delete", "trash", tint: .red) { project.removeOverlay(clip.id) }
+    }
+
+    private func pip(_ i: Int, x: Double, y: Double) {
+        var l = ClipLayout.pictureInPicture
+        l.quarterTurns = project.edit.overlays[i].layout.quarterTurns
+        l.offsetX = x; l.offsetY = y
+        project.edit.overlays[i].layout = l
+        project.edit.overlays[i].box = nil
+    }
+
+    /// Shows the layer clip only in one half of the frame, filling that half.
+    private func splitScreen(_ i: Int, _ box: CanvasBox) {
+        let canvas = project.edit.canvas(.source)
+        let clip = project.edit.overlays[i]
+        var l = clip.layout
+        l.auto = false; l.mode = .fill; l.zoom = 1
+        // Zoom so the picture covers the box, and centre it on the box.
+        let half = Size2(canvas.w * box.w, canvas.h * box.h)
+        let fillBox = Layout.scaledSize(natural: clip.natural2, preferred: clip.preferred2, layout: l, canvas: half)
+        let full = Layout.scaledSize(natural: clip.natural2, preferred: clip.preferred2, layout: l, canvas: canvas)
+        l.zoom = max(fillBox.w / full.w, fillBox.h / full.h)
+        l.offsetX = box.x + box.w / 2 - 0.5
+        l.offsetY = box.y + box.h / 2 - 0.5
+        project.edit.overlays[i].layout = l
+        project.edit.overlays[i].box = box
     }
 
     private func hasLook(_ c: Clip) -> Bool { c.filter != .none || !c.adjust.isDefault || c.kenBurns != .none }

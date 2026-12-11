@@ -19,6 +19,7 @@ struct Composed {
     let videoComposition: AVMutableVideoComposition
     let audioMix: AVMutableAudioMix?
     let placed: [PlacedClip]
+    let placedOverlays: [PlacedClip]
     var duration: CMTime { composition.duration }
 
     func playerItem() -> AVPlayerItem {
@@ -34,8 +35,9 @@ struct Composed {
     /// while editing. Nil when the clips themselves changed and a full rebuild is needed.
     func relayout(_ edit: EditSettings, canvas: Size2) -> AVVideoComposition? {
         guard edit.clips.map(\.id) == placed.map(\.id),
+              Set(edit.overlays.map(\.id)) == Set(placedOverlays.map(\.id)),
               let vc = videoComposition.mutableCopy() as? AVMutableVideoComposition else { return nil }
-        vc.instructions = Composer.instructions(edit, canvas: canvas, placed: placed, duration: duration)
+        vc.instructions = Composer.instructions(edit, canvas: canvas, placed: placed, overlays: placedOverlays, duration: duration)
         return vc
     }
 }
@@ -126,6 +128,46 @@ enum Composer {
         let videoEnd = comp.duration
         let total = videoEnd.seconds
 
+        // Layer clips: each on its own track, cut off at the end of the main video.
+        var placedOverlays: [PlacedClip] = []
+        for ov in edit.overlays where ov.at < total - 0.05 {
+            let asset = AVURLAsset(url: ov.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            guard let srcVideo = try await asset.loadTracks(withMediaType: .video).first,
+                  let track = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { continue }
+            let trackRange = try await srcVideo.load(.timeRange)
+            let speed = min(max(ov.speed, 0.1), 10)
+            let room = (total - ov.at) * speed // source seconds that fit before the end
+            let wanted = CMTimeRange(start: trackRange.start + cm(ov.start),
+                                     end: trackRange.start + cm(min(ov.end, ov.start + room)))
+            let range = wanted.intersection(trackRange)
+            guard range.duration > .zero else { continue }
+            let at = cm(ov.at)
+            let length = abs(speed - 1) > 0.001 ? CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / speed) : range.duration
+            pad(track, to: at)
+            try track.insertTimeRange(range, of: srcVideo, at: at)
+            if length != range.duration {
+                track.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
+            }
+            if !edit.removeAudio, !ov.muted, ov.volume > 0, let srcAudio = try await asset.loadTracks(withMediaType: .audio).first,
+               let audio = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                let overlap = range.intersection(try await srcAudio.load(.timeRange))
+                if overlap.duration > .zero {
+                    pad(audio, to: at)
+                    try audio.insertTimeRange(overlap, of: srcAudio, at: at + (overlap.start - range.start))
+                    pad(audio, to: at + range.duration)
+                    if length != range.duration {
+                        audio.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
+                    }
+                    let p = AVMutableAudioMixInputParameters(track: audio)
+                    p.setVolume(min(max(ov.volume, 0), 1), at: .zero)
+                    mixParams.append(p)
+                }
+            }
+            placedOverlays.append(PlacedClip(id: ov.id, trackID: track.trackID, start: ov.at, length: length.seconds,
+                                             overlapIn: 0, overlapOut: 0))
+        }
+
         // Music and voiceovers, each on its own track, cut off at the end of the video.
         for item in edit.audio where item.start < total {
             let asset = AVURLAsset(url: item.url)
@@ -175,7 +217,7 @@ enum Composer {
         vc.customVideoCompositorClass = VVCompositor.self
         vc.renderSize = canvas.cg
         vc.frameDuration = CMTime(value: 1, timescale: frameRate)
-        vc.instructions = instructions(edit, canvas: canvas, placed: placed, duration: comp.duration)
+        vc.instructions = instructions(edit, canvas: canvas, placed: placed, overlays: placedOverlays, duration: comp.duration)
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
@@ -185,33 +227,51 @@ enum Composer {
             mix = AVMutableAudioMix()
             mix?.inputParameters = mixParams
         }
-        return Composed(composition: comp, videoComposition: vc, audioMix: mix, placed: placed)
+        return Composed(composition: comp, videoComposition: vc, audioMix: mix, placed: placed, placedOverlays: placedOverlays)
     }
 
     /// Instructions covering the whole duration with no gaps: each clip on its own, then both clips during
     /// a transition.
-    static func instructions(_ edit: EditSettings, canvas: Size2, placed: [PlacedClip], duration: CMTime) -> [VVInstruction] {
-        let texts: [TextRender] = edit.texts.compactMap { item in
+    static func instructions(_ edit: EditSettings, canvas: Size2, placed: [PlacedClip], overlays: [PlacedClip],
+                             duration: CMTime) -> [VVInstruction] {
+        let texts: [TextRender] = edit.texts.sorted { $0.lane < $1.lane }.compactMap { item in
             TextRenderer.image(item, canvas: canvas).map { TextRender(item: item, image: CIImage(cgImage: $0)) }
         }
         let scene = RenderScene(canvas: canvas, background: edit.background, texts: texts)
-        let byID = Dictionary(edit.clips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byID = Dictionary((edit.clips + edit.overlays).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
         func render(_ p: PlacedClip) -> ClipRender? {
             guard let c = byID[p.id] else { return nil }
             return ClipRender(trackID: p.trackID, natural: c.natural2, preferred: c.preferred2,
                               layout: c.effectiveLayout(canvas), kenBurns: c.kenBurns, start: p.start, length: p.length,
-                              filter: c.filter, filterAmount: c.filterAmount, adjust: c.adjust)
+                              filter: c.filter, filterAmount: c.filterAmount, adjust: c.adjust, opacity: c.opacity, box: c.box)
         }
+
+        // Layer clips, bottom layer first, with their time ranges.
+        let layered: [(range: CMTimeRange, render: ClipRender)] = overlays.compactMap { p in
+            guard let r = render(p) else { return nil }
+            return (CMTimeRange(start: cm(p.start), end: cm(p.start + p.length)), r)
+        }
+        let laneOf = Dictionary(overlays.map { ($0.trackID, byID[$0.id]?.lane ?? 0) }, uniquingKeysWith: { a, _ in a })
+        let stacked = layered.sorted { (laneOf[$0.render.trackID] ?? 0) < (laneOf[$1.render.trackID] ?? 0) }
+        // Every point where a layer clip starts or stops splits an instruction.
+        let cuts = Set(layered.flatMap { [$0.range.start, $0.range.end] }).filter { $0 > .zero && $0 < duration }.sorted()
 
         var out: [VVInstruction] = []
         var cursor = CMTime.zero
         func add(until wanted: CMTime, layers: [ClipRender], transition: (TransitionKind, Double, Double)?) {
             let end = min(wanted, duration)
             guard end > cursor else { return }
-            out.append(VVInstruction(timeRange: CMTimeRange(start: cursor, end: end), layers: layers,
-                                     transition: transition.map { (kind: $0.0, start: $0.1, duration: $0.2) }, scene: scene))
-            cursor = end
+            var points = cuts.filter { $0 > cursor && $0 < end }
+            points.append(end)
+            for p in points {
+                let range = CMTimeRange(start: cursor, end: p)
+                let mid = range.start + CMTimeMultiplyByFloat64(range.duration, multiplier: 0.5)
+                let active = stacked.filter { $0.range.containsTime(mid) }.map(\.render)
+                out.append(VVInstruction(timeRange: range, layers: layers, overlays: active,
+                                         transition: transition.map { (kind: $0.0, start: $0.1, duration: $0.2) }, scene: scene))
+                cursor = p
+            }
         }
         for (i, p) in placed.enumerated() {
             guard let me = render(p) else { continue }
@@ -225,7 +285,7 @@ enum Composer {
         // Stretch to the real end (rounding), or cover it with the last clip.
         if let last = out.last, duration > last.timeRange.end {
             out[out.count - 1] = VVInstruction(timeRange: CMTimeRange(start: last.timeRange.start, end: duration),
-                                               layers: last.layers, transition: last.transition, scene: scene)
+                                               layers: last.layers, overlays: last.overlays, transition: last.transition, scene: scene)
         }
         return out
     }

@@ -3,7 +3,10 @@
 A small, free, open-source video joiner and editor for iPhone. It was made for vertical iPhone screen recordings and phone videos.
 
 - **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle and lanes for text and audio. Drag to scrub, pinch to zoom, tap to select, drag yellow edges to trim, drag text and music bars to move them.
-- **Split**, duplicate, delete and reorder clips. **Speed** (0.25× to 4×, sound keeps its pitch), **volume** and **mute** for each clip.
+- **Swipe down on a clip to split it** right there. **Touch and hold** any clip, text or audio bar to pick it up: drop it on the trash to delete it, elsewhere on the video row to reorder, or above the video to make it a layer.
+- **Video layers**: put clips on layers above the main video for picture-in-picture (corner presets), split screen (top/bottom/left/right) or cutaways, with opacity, position, trim, speed, volume and looks. Move clips between layers and the main video.
+- **Multiple text and audio lanes**: drag a selected bar up or down to change its lane.
+- Split, duplicate, delete and reorder clips. **Speed** (0.25× to 4×, sound keeps its pitch), **volume** and **mute** for each clip.
 - **Transitions** at every cut: dissolve, fade through black or white, slide, push, wipe (four directions each), zoom and circle, with adjustable length. Sound crossfades too.
 - **Text like Instagram**: 14 fonts; any colour; box, translucent box, outline, shadow and neon glow styles; alignment and size. Drag, pinch and rotate it on the video (it snaps to the centre and upright), and animate it in and out with fade, pop, rise, drop, slide or zoom. Each text has its own timing on the timeline.
 - **Music and voiceover**: add songs from Files, use the soundtrack of any video, or record a voiceover at the playhead. Each has volume, fade in/out, loop and start offset. Turn the clips' original sound off and keep the music.

@@ -108,10 +108,18 @@ struct Clip: Identifiable, Equatable, Codable {
     var filterAmount = 1.0
     var adjust = Adjustments()
     var kenBurns: KenBurns = .none
-    /// Transition into the next clip.
+    /// Transition into the next clip (main track only).
     var transition = ClipTransition()
+    /// Layer clips only: where on the timeline it starts, which layer (0 = just above the main video), opacity.
+    var at: Double = 0
+    var lane = 0
+    var opacity: Double = 1
+    /// Layer clips: only show inside this part of the frame (fractions of the canvas), e.g. half for split screen.
+    var box: CanvasBox?
 
     var url: URL { Media.url(fileName) }
+    /// Layer clips: where it ends on the timeline.
+    var atEnd: Double { at + timelineDuration }
     /// Length of the part of the source that's used.
     var trimmedDuration: Double { max(end - start, 0) }
     /// Length on its own, after speed (before transitions overlap it).
@@ -232,6 +240,8 @@ struct TextItem: Identifiable, Equatable, Codable {
     var length = 3.0
     var animIn: TextAnimation = .fade
     var animOut: TextAnimation = .fade
+    /// Row on the timeline (and stacking: higher rows draw on top).
+    var lane = 0
 
     var end: Double { start + length }
 
@@ -246,6 +256,21 @@ struct TextItem: Identifiable, Equatable, Codable {
 enum AudioKind: String, Codable {
     case music, voice, extracted
     var icon: String { self == .voice ? "mic.fill" : "music.note" }
+}
+
+/// A rectangle as fractions of the canvas (top-left origin).
+struct CanvasBox: Equatable, Codable {
+    var x: Double, y: Double, w: Double, h: Double
+    static let topHalf = CanvasBox(x: 0, y: 0, w: 1, h: 0.5)
+    static let bottomHalf = CanvasBox(x: 0, y: 0.5, w: 1, h: 0.5)
+    static let leftHalf = CanvasBox(x: 0, y: 0, w: 0.5, h: 1)
+    static let rightHalf = CanvasBox(x: 0.5, y: 0, w: 0.5, h: 1)
+}
+
+/// Points at a clip on the main track or on a layer.
+enum ClipRef: Equatable {
+    case main(Int)
+    case overlay(Int)
 }
 
 struct AudioItem: Identifiable, Equatable, Codable {
@@ -265,6 +290,8 @@ struct AudioItem: Identifiable, Equatable, Codable {
     var fadeOut = 0.0
     /// Repeat the song to fill the length.
     var loop = false
+    /// Row on the timeline.
+    var lane = 0
 
     var url: URL { Media.url(fileName) }
     var end: Double { start + length }
@@ -316,6 +343,8 @@ enum FrameRateChoice: Int, CaseIterable, Identifiable, Codable {
 /// Everything that decides what the output looks like.
 struct EditSettings: Equatable, Codable {
     var clips: [Clip] = []
+    /// Clips on video layers above the main track (picture in picture, cutaways).
+    var overlays: [Clip] = []
     var texts: [TextItem] = []
     var audio: [AudioItem] = []
     var aspect: AspectChoice = .original
@@ -338,6 +367,16 @@ struct EditSettings: Equatable, Codable {
             e.clips[i].adjust = Adjustments()
             e.clips[i].kenBurns = .none
             e.clips[i].transition.kind = c.transition.kind == .none ? .none : .dissolve
+        }
+        for i in e.overlays.indices {
+            e.overlays[i].layout = ClipLayout()
+            e.overlays[i].filter = .none
+            e.overlays[i].filterAmount = 1
+            e.overlays[i].adjust = Adjustments()
+            e.overlays[i].kenBurns = .none
+            e.overlays[i].opacity = 1
+            e.overlays[i].lane = 0
+            e.overlays[i].box = nil
         }
         e.texts = []
         e.background = .black
@@ -363,11 +402,12 @@ struct EditSettings: Equatable, Codable {
         return 30
     }
 
-    var mediaNames: Set<String> { Set(clips.map(\.fileName) + audio.map(\.fileName)) }
+    var mediaNames: Set<String> { Set(clips.map(\.fileName) + overlays.map(\.fileName) + audio.map(\.fileName)) }
 }
 
 enum Selection: Equatable {
     case clip(UUID)
+    case overlay(UUID)
     case text(UUID)
     case audio(UUID)
 }
@@ -416,6 +456,45 @@ final class Project: ObservableObject {
         if case let .clip(id) = selection { return edit.clips.firstIndex { $0.id == id } }
         return nil
     }
+    var selectedOverlayIndex: Int? {
+        if case let .overlay(id) = selection { return edit.overlays.firstIndex { $0.id == id } }
+        return nil
+    }
+    /// The selected clip, main or layer.
+    var selectedClipRef: ClipRef? {
+        if let i = selectedClipIndex { return .main(i) }
+        if let i = selectedOverlayIndex { return .overlay(i) }
+        return nil
+    }
+
+    func ref(for id: UUID) -> ClipRef? {
+        if let i = edit.clips.firstIndex(where: { $0.id == id }) { return .main(i) }
+        if let i = edit.overlays.firstIndex(where: { $0.id == id }) { return .overlay(i) }
+        return nil
+    }
+
+    func has(_ ref: ClipRef) -> Bool {
+        switch ref {
+        case let .main(i): return edit.clips.indices.contains(i)
+        case let .overlay(i): return edit.overlays.indices.contains(i)
+        }
+    }
+
+    subscript(ref: ClipRef) -> Clip {
+        get {
+            switch ref {
+            case let .main(i): return edit.clips[i]
+            case let .overlay(i): return edit.overlays[i]
+            }
+        }
+        set {
+            switch ref {
+            case let .main(i): edit.clips[i] = newValue
+            case let .overlay(i): edit.overlays[i] = newValue
+            }
+        }
+    }
+
     var selectedTextIndex: Int? {
         if case let .text(id) = selection { return edit.texts.firstIndex { $0.id == id } }
         return nil
@@ -428,7 +507,8 @@ final class Project: ObservableObject {
     // MARK: Clips
 
     /// Adds files already in the media folder after the selected clip (or at the end), keeping their order.
-    func add(files: [(String, String)]) async {
+    /// As layers, they're placed one after another from `time` on the first free layer.
+    func add(files: [(String, String)], asOverlay: Bool = false, at time: Double = 0) async {
         importing += files.count
         var loaded: [Clip] = []
         for (file, name) in files {
@@ -436,8 +516,113 @@ final class Project: ObservableObject {
             catch { self.error = error.localizedDescription }
             importing -= 1
         }
-        let at = selectedClipIndex.map { $0 + 1 } ?? edit.clips.count
-        edit.clips.insert(contentsOf: loaded, at: at)
+        guard !loaded.isEmpty else { return }
+        if asOverlay {
+            var t = time
+            for var c in loaded {
+                c.layout = .pictureInPicture
+                c.at = t
+                c.lane = freeLane(edit.overlays.map { ($0.at, $0.atEnd, $0.lane) }, from: t, to: t + c.timelineDuration)
+                t += c.timelineDuration
+                edit.overlays.append(c)
+            }
+            if let last = edit.overlays.last { selection = .overlay(last.id) }
+        } else {
+            let at = selectedClipIndex.map { $0 + 1 } ?? edit.clips.count
+            edit.clips.insert(contentsOf: loaded, at: at)
+        }
+    }
+
+    /// Lowest row with nothing overlapping [from, to).
+    func freeLane(_ items: [(Double, Double, Int)], from: Double, to: Double) -> Int {
+        var lane = 0
+        while items.contains(where: { $0.2 == lane && $0.0 < to && $0.1 > from }) { lane += 1 }
+        return lane
+    }
+
+    // MARK: Layers
+
+    func removeOverlay(_ id: UUID) {
+        edit.overlays.removeAll { $0.id == id }
+        if selection == .overlay(id) { selection = nil }
+    }
+
+    func duplicateOverlay(_ c: Clip) {
+        var copy = c.cloned()
+        copy.at = c.atEnd
+        copy.lane = freeLane(edit.overlays.map { ($0.at, $0.atEnd, $0.lane) }, from: copy.at, to: copy.atEnd)
+        edit.overlays.append(copy)
+        selection = .overlay(copy.id)
+    }
+
+    /// Cuts a layer clip at a timeline time.
+    @discardableResult
+    func splitOverlay(_ i: Int, at time: Double) -> Bool {
+        let c = edit.overlays[i]
+        guard time > c.at, time < c.atEnd,
+              let cut = TimelineMath.splitPoint(c.segment, offset: time - c.at) else { return false }
+        var right = c.cloned()
+        right.start = cut
+        right.at = time
+        edit.overlays[i].end = cut
+        edit.overlays.insert(right, at: i + 1)
+        selection = .overlay(right.id)
+        return true
+    }
+
+    /// Moves a main clip up onto a layer, keeping it where it was on the timeline.
+    func moveToOverlay(_ id: UUID, at time: Double? = nil) {
+        guard let i = edit.clips.firstIndex(where: { $0.id == id }) else { return }
+        var c = edit.clips[i]
+        let startTime = time ?? edit.placements[i].start
+        remove(c)
+        c.transition = ClipTransition()
+        c.layout = .pictureInPicture
+        c.at = max(0, min(startTime, max(edit.totalDuration - 0.1, 0)))
+        c.lane = freeLane(edit.overlays.map { ($0.at, $0.atEnd, $0.lane) }, from: c.at, to: c.atEnd)
+        edit.overlays.append(c)
+        selection = .overlay(c.id)
+    }
+
+    /// Moves a layer clip into the main track at the cut nearest `time`.
+    func moveToMain(_ id: UUID, at time: Double) {
+        guard let i = edit.overlays.firstIndex(where: { $0.id == id }) else { return }
+        var c = edit.overlays.remove(at: i)
+        c.layout.resetFraming()
+        c.opacity = 1
+        let index = insertionIndex(at: time)
+        edit.clips.insert(c, at: index)
+        selection = .clip(c.id)
+    }
+
+    /// Where a clip dropped at `time` goes in the main track (ignoring `excluding`).
+    func insertionIndex(at time: Double, excluding: UUID? = nil) -> Int {
+        let places = edit.placements
+        var n = 0
+        for (i, c) in edit.clips.enumerated() where c.id != excluding {
+            if (places[i].visibleStart + places[i].visibleEnd) / 2 < time { n += 1 }
+        }
+        return n
+    }
+
+    /// Reorders a main clip by dropping it at a timeline time.
+    func moveClip(_ id: UUID, to time: Double) {
+        guard let from = edit.clips.firstIndex(where: { $0.id == id }) else { return }
+        let to = insertionIndex(at: time, excluding: id)
+        let c = edit.clips.remove(at: from)
+        edit.clips.insert(c, at: min(to, edit.clips.count))
+        // A transition can't hang off the new last clip.
+        if let last = edit.clips.indices.last { edit.clips[last].transition = ClipTransition() }
+    }
+
+    /// Deletes whatever a selection points at.
+    func delete(_ s: Selection) {
+        switch s {
+        case let .clip(id): if let c = edit.clips.first(where: { $0.id == id }) { remove(c) }
+        case let .overlay(id): removeOverlay(id)
+        case let .text(id): removeText(id)
+        case let .audio(id): removeAudioItem(id)
+        }
     }
 
     func remove(_ clip: Clip) {
@@ -513,6 +698,7 @@ final class Project: ObservableObject {
         let total = max(edit.totalDuration, 0.5)
         t.start = min(max(time, 0), max(total - 0.5, 0))
         t.length = min(3, total - t.start)
+        t.lane = freeLane(edit.texts.map { ($0.start, $0.end, $0.lane) }, from: t.start, to: t.end)
         edit.texts.append(t)
         selection = .text(t.id)
         return t
@@ -527,6 +713,7 @@ final class Project: ObservableObject {
         var c = item
         c.id = UUID()
         c.centerY = min(c.centerY + 0.08, 0.95)
+        c.lane = freeLane(edit.texts.map { ($0.start, $0.end, $0.lane) }, from: c.start, to: c.end)
         edit.texts.append(c)
         selection = .text(c.id)
     }
@@ -548,6 +735,7 @@ final class Project: ObservableObject {
             } else {
                 item.length = min(item.sourceDuration, max(total - item.start, 0.1))
             }
+            item.lane = freeLane(edit.audio.map { ($0.start, $0.end, $0.lane) }, from: item.start, to: item.end)
             edit.audio.append(item)
             selection = .audio(item.id)
         } catch {
@@ -651,6 +839,7 @@ final class Project: ObservableObject {
         scheduleSave()
         switch selection {
         case let .clip(id)? where !s.clips.contains { $0.id == id }: selection = nil
+        case let .overlay(id)? where !s.overlays.contains { $0.id == id }: selection = nil
         case let .text(id)? where !s.texts.contains { $0.id == id }: selection = nil
         case let .audio(id)? where !s.audio.contains { $0.id == id }: selection = nil
         default: break
@@ -665,6 +854,13 @@ final class Project: ObservableObject {
 }
 
 extension ClipLayout {
+    /// A small picture in the top-right corner, for new layer clips.
+    static var pictureInPicture: ClipLayout {
+        var l = ClipLayout()
+        l.auto = false; l.mode = .fit; l.zoom = 0.42; l.offsetX = 0.22; l.offsetY = -0.24
+        return l
+    }
+
     /// Auto best fit, centred, keeping rotation and flip.
     mutating func resetFraming() {
         auto = true; mode = .fit; zoom = 1; offsetX = 0; offsetY = 0
@@ -697,4 +893,99 @@ func formatTime(_ s: Double) -> String {
     let t = max(s, 0)
     let m = Int(t) / 60, sec = t - Double(m * 60)
     return m > 0 ? String(format: "%d:%04.1f", m, sec) : String(format: "%.1fs", sec)
+}
+
+// MARK: - Decoding older projects
+
+extension KeyedDecodingContainer {
+    func value<T: Decodable>(_ key: Key, _ fallback: T) -> T { ((try? decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback }
+}
+
+extension Clip {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, UUID())
+        fileName = try c.decode(String.self, forKey: .fileName)
+        name = c.value(.name, "Video")
+        duration = try c.decode(Double.self, forKey: .duration)
+        naturalSize = try c.decode(CGSize.self, forKey: .naturalSize)
+        preferredTransform = c.value(.preferredTransform, .identity)
+        hasAudio = c.value(.hasAudio, true)
+        frameRate = c.value(.frameRate, 30)
+        start = c.value(.start, 0)
+        end = c.value(.end, duration)
+        muted = c.value(.muted, false)
+        layout = c.value(.layout, ClipLayout())
+        speed = c.value(.speed, 1)
+        volume = c.value(.volume, 1)
+        filter = c.value(.filter, .none)
+        filterAmount = c.value(.filterAmount, 1)
+        adjust = c.value(.adjust, Adjustments())
+        kenBurns = c.value(.kenBurns, .none)
+        transition = c.value(.transition, ClipTransition())
+        at = c.value(.at, 0)
+        lane = c.value(.lane, 0)
+        opacity = c.value(.opacity, 1)
+        box = c.value(.box, nil as CanvasBox?)
+    }
+}
+
+extension TextItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = TextItem()
+        id = c.value(.id, UUID())
+        text = c.value(.text, d.text)
+        font = c.value(.font, d.font)
+        color = c.value(.color, d.color)
+        background = c.value(.background, d.background)
+        boxColor = c.value(.boxColor, d.boxColor)
+        outline = c.value(.outline, d.outline)
+        shadow = c.value(.shadow, d.shadow)
+        glow = c.value(.glow, d.glow)
+        align = c.value(.align, d.align)
+        size = c.value(.size, d.size)
+        centerX = c.value(.centerX, d.centerX)
+        centerY = c.value(.centerY, d.centerY)
+        scale = c.value(.scale, d.scale)
+        rotation = c.value(.rotation, d.rotation)
+        start = c.value(.start, d.start)
+        length = c.value(.length, d.length)
+        animIn = c.value(.animIn, d.animIn)
+        animOut = c.value(.animOut, d.animOut)
+        lane = c.value(.lane, 0)
+    }
+}
+
+extension AudioItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, UUID())
+        fileName = try c.decode(String.self, forKey: .fileName)
+        name = c.value(.name, "Audio")
+        kind = c.value(.kind, .music)
+        sourceDuration = try c.decode(Double.self, forKey: .sourceDuration)
+        sourceStart = c.value(.sourceStart, 0)
+        start = c.value(.start, 0)
+        length = c.value(.length, sourceDuration)
+        volume = c.value(.volume, 1)
+        fadeIn = c.value(.fadeIn, 0)
+        fadeOut = c.value(.fadeOut, 0)
+        loop = c.value(.loop, false)
+        lane = c.value(.lane, 0)
+    }
+}
+
+extension EditSettings {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clips = c.value(.clips, [])
+        overlays = c.value(.overlays, [])
+        texts = c.value(.texts, [])
+        audio = c.value(.audio, [])
+        aspect = c.value(.aspect, .original)
+        removeAudio = c.value(.removeAudio, false)
+        silentAudio = c.value(.silentAudio, false)
+        background = c.value(.background, .black)
+    }
 }
