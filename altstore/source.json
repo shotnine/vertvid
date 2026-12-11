@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.1.0",
+          "buildVersion": "3",
+          "date": "2026-12-11",
+          "localizedDescription": "**New: an iMovie-style timeline editor**\n\n- Filmstrip timeline with a playhead in the middle: drag to scrub, pinch to zoom.\n- Tap a clip to select it, then drag its yellow edges to trim.\n- Split at the playhead, duplicate, delete, rotate, and switch between Fit and Fill from the tool bar.\n- Per-clip speed (0.25× to 4×, sound keeps its pitch) and volume.\n- Undo and redo.\n- Reorder clips and set the shape from the ••• menu.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.1.0/VertVid-1.1.0.ipa",
+          "size": 1843078,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.1",
           "buildVersion": "2",
           "date": "2026-12-11",
@@ -49,6 +58,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.1.0",
+      "identifier": "release-1.1.0",
+      "caption": "New: an iMovie-style timeline editor**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.1.0"
+    },
     {
       "title": "Vertical Video Editor 1.0.1",
       "identifier": "release-1.0.1",
