@@ -1,0 +1,100 @@
+import ClipStackCore
+import Foundation
+
+var failures = 0
+func check(_ cond: Bool, _ what: String) {
+    if cond { print("ok   \(what)") } else { print("FAIL \(what)"); failures += 1 }
+}
+func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.01 }
+
+/// Where the four corners of the source land on the canvas.
+func box(_ n: Size2, _ t: Affine) -> (Double, Double, Double, Double) {
+    let p = [t.apply(0, 0), t.apply(n.w, 0), t.apply(0, n.h), t.apply(n.w, n.h)]
+    return (p.map(\.x).min()!, p.map(\.y).min()!, p.map(\.x).max()!, p.map(\.y).max()!)
+}
+
+// iPhone portrait camera video: stored 1920×1080 with a 90° rotation (CGAffineTransform(0,1,-1,0,1080,0)).
+let camNatural = Size2(1920, 1080)
+let camRot = Affine(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
+// iPhone screen recording: stored upright as 1179×2556.
+let screen = Size2(1179, 2556)
+
+check(Layout.displaySize(natural: camNatural, preferred: camRot) == Size2(1080, 1920), "portrait camera video displays 1080×1920")
+check(Layout.displaySize(natural: camNatural, preferred: camRot, quarterTurns: 1) == Size2(1920, 1080), "rotating it once makes it landscape")
+check(Layout.displaySize(natural: screen, preferred: .identity) == screen, "screen recording keeps its size")
+
+// Original aspect keeps the screen recording's exact shape.
+let orig = Canvas.size(aspect: .original, reference: screen, resolution: .source)
+check(orig == Size2(1180, 2556), "original canvas for 1179×2556 is \(orig) (even-rounded)")
+check(Canvas.size(aspect: .original, reference: screen, resolution: .p1080) == Size2(1080, 2342), "original at 1080p keeps the shape")
+check(Canvas.size(aspect: .ratio(9, 16), reference: Size2(1080, 1920), resolution: .source) == Size2(1080, 1920), "9:16 from 1080p source")
+check(Canvas.size(aspect: .ratio(16, 9), reference: Size2(1080, 1920), resolution: .source) == Size2(1920, 1080), "16:9 from portrait source uses short side")
+check(Canvas.size(aspect: .ratio(16, 9), reference: screen, resolution: .p2160) == Size2(3840, 2160), "16:9 4K")
+check(Canvas.size(aspect: .original, reference: Size2(2160, 3840), resolution: .p2160) == Size2(2160, 3840), "4K portrait fits the long-side cap")
+check(Canvas.size(aspect: .ratio(21, 9), reference: Size2(2160, 3840), resolution: .source).w <= 4096, "21:9 4K capped at 4096 wide")
+
+// Portrait camera clip filling a portrait canvas exactly.
+do {
+    let canvas = Size2(1080, 1920)
+    let t = Layout.transform(natural: camNatural, preferred: camRot, layout: ClipLayout(), canvas: canvas)
+    let b = box(camNatural, t)
+    check(near(b.0, 0) && near(b.1, 0) && near(b.2, 1080) && near(b.3, 1920), "portrait clip on 9:16 canvas fills it: \(b)")
+    // The source's top-left pixel (0,0) is the bottom-left of the upright picture... for a 90° CW video the
+    // stored top-left ends up at the displayed top-right.
+    let p = t.apply(0, 0)
+    check(near(p.x, 1080) && near(p.y, 0), "stored top-left lands at displayed top-right")
+}
+
+// Portrait clip fitted into 16:9: pillarboxed and centred.
+do {
+    let canvas = Size2(1920, 1080)
+    let t = Layout.transform(natural: camNatural, preferred: camRot, layout: ClipLayout(), canvas: canvas)
+    let b = box(camNatural, t)
+    let w = 1080.0 * 1080 / 1920
+    check(near(b.1, 0) && near(b.3, 1080) && near(b.0, (1920 - w) / 2) && near(b.2, (1920 + w) / 2), "portrait in 16:9 fit is pillarboxed: \(b)")
+
+    var fill = ClipLayout(); fill.mode = .fill
+    let bf = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
+    check(near(bf.0, 0) && near(bf.2, 1920) && near((bf.1 + bf.3) / 2, 540), "fill covers the width, centred vertically: \(bf)")
+
+    fill.offsetY = -1
+    let top = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
+    check(near(top.1, 0), "fill with offsetY -1 shows the top: \(top)")
+    var fitLeft = ClipLayout(); fitLeft.offsetX = -1
+    let fl = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fitLeft, canvas: canvas))
+    check(near(fl.0, 0), "fit with offsetX -1 sits at the left: \(fl)")
+    fill.offsetY = 1
+    let bottom = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: fill, canvas: canvas))
+    check(near(bottom.3, 1080), "fill with offsetY 1 shows the bottom: \(bottom)")
+}
+
+// Screen recording into its own original canvas: fills it (tiny scale from 1179 → 1180).
+do {
+    let t = Layout.transform(natural: screen, preferred: .identity, layout: ClipLayout(), canvas: orig)
+    let b = box(screen, t)
+    check(near(b.1, 0) && near(b.3, 2556) && b.0 >= -0.01 && b.2 <= 1180.01, "screen recording on its original canvas: \(b)")
+}
+
+// Rotation and flip stay inside the canvas.
+do {
+    var l = ClipLayout(); l.quarterTurns = 1; l.flipped = true
+    let canvas = Size2(1920, 1080)
+    let b = box(camNatural, Layout.transform(natural: camNatural, preferred: camRot, layout: l, canvas: canvas))
+    check(near(b.0, 0) && near(b.1, 0) && near(b.2, 1920) && near(b.3, 1080), "rotated portrait clip fills 16:9: \(b)")
+    // Flip mirrors: the stored top-left moves from the displayed top-right to the displayed top-left.
+    var f = ClipLayout(); f.flipped = true
+    let p = Layout.transform(natural: camNatural, preferred: camRot, layout: f, canvas: Size2(1080, 1920)).apply(0, 0)
+    check(near(p.x, 0) && near(p.y, 0), "flip mirrors horizontally")
+}
+
+// Zoom 2 on a fit clip doubles its size around the centre.
+do {
+    var l = ClipLayout(); l.zoom = 2
+    let b = box(screen, Layout.transform(natural: screen, preferred: .identity, layout: l, canvas: Size2(1920, 1080)))
+    check(near(b.3 - b.1, 2160) && near((b.0 + b.2) / 2, 960) && near((b.1 + b.3) / 2, 540), "zoom 2 doubles around the centre: \(b)")
+}
+
+check(Canvas.preview(Size2(1180, 2556)) == Size2(590, 1280), "preview canvas keeps the shape")
+
+print(failures == 0 ? "\nAll checks passed" : "\n\(failures) failed")
+exit(failures == 0 ? 0 : 1)

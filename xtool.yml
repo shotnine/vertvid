@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.shotnine.clipstack
+product: ClipStack
+infoPath: Support/Info.plist
+iconPath: Support/AppIcon.png
