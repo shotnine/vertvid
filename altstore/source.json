@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.3.0",
+          "buildVersion": "5",
+          "date": "2026-12-11",
+          "localizedDescription": "**Transitions, text, music and looks**\n\n- **Transitions**: tap the square between two clips on the timeline. Choose dissolve, fade through black or white, slide, push, wipe, zoom or circle, and set the length. \"Use for all cuts\" applies it everywhere. Sound crossfades too.\n- **Text**: Instagram-style, with 14 fonts, colours, box, see-through box, outline, shadow and neon styles, alignment and size. Drag, pinch and twist the text on the video, and animate it in and out. Each text gets its own purple bar on the timeline: drag it to move it, or drag its edges to change how long it shows.\n- **Audio**: music from Files, the soundtrack of any video in Photos, or a voiceover recorded at the playhead. Each has volume, fades, loop and start offset, and its own green or orange bar on the timeline.\n- **Looks** (select a clip, then Look): 13 filters with strength; brightness, contrast, saturation, warmth and vignette; and the Ken Burns zoom/pan.\n- The project now saves automatically. Start over with ••• → New Project.\n- The sound switch now turns off only the clips' own sound, so music and voiceover still play.\n- A new rendering engine: the preview now matches the export exactly.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.3.0/VertVid-1.3.0.ipa",
+          "size": 3705544,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.2.0",
           "buildVersion": "4",
           "date": "2026-12-11",
@@ -67,6 +76,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.3.0",
+      "identifier": "release-1.3.0",
+      "caption": "Transitions, text, music and looks**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.3.0"
+    },
     {
       "title": "Vertical Video Editor 1.2.0",
       "identifier": "release-1.2.0",
