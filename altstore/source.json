@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.4.0",
+          "buildVersion": "6",
+          "date": "2026-12-11",
+          "localizedDescription": "**Layers, lanes, swipe to split, drag to trash**\n\n- **Swipe down on a clip** in the timeline to split it at that spot.\n- **Touch and hold** a clip, text or audio bar to pick it up. Drop it on the trash, which replaces the tool bar while you drag, to delete it. Drop a clip elsewhere on the video row to reorder it, or above the row to turn it into a layer.\n- **Video layers**: Add Clip → Layer adds a clip above the main video at the playhead. Place it as picture-in-picture in any corner, as split screen (top, bottom, left or right half), or full frame. Each layer clip has opacity, volume, trim, speed, looks and Split. Drag it on the preview to position it. \"To Layer\" and \"To Main\" move clips between the main video and the layers.\n- **Multiple lanes**: drag a selected layer, text or audio bar up or down to move it to another lane. New items go on the first free lane.\n- Projects saved by 1.3.0 open fine.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.4.0/VertVid-1.4.0.ipa",
+          "size": 4196296,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.3.0",
           "buildVersion": "5",
           "date": "2026-12-11",
@@ -76,6 +85,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.4.0",
+      "identifier": "release-1.4.0",
+      "caption": "Layers, lanes, swipe to split, drag to trash**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.4.0"
+    },
     {
       "title": "Vertical Video Editor 1.3.0",
       "identifier": "release-1.3.0",
