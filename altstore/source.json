@@ -23,7 +23,7 @@
       "appPermissions": {
         "entitlements": [],
         "privacy": {
-          "NSPhotoLibraryAddUsageDescription": "Vertical Video Editor saves your exported videos to Photos."
+          "NSPhotoLibraryAddUsageDescription": "VertVid saves your exported videos to Photos."
         }
       },
       "versions": [
