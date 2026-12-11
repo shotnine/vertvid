@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.2.0",
+          "buildVersion": "4",
+          "date": "2026-12-11",
+          "localizedDescription": "**Exact sizes, App Store previews and easy positioning**\n\n- Pick an exact output size from a quick list, or type your own. The list includes the App Store app preview sizes: 886×1920, 1920×886, 1080×1920, 1920×1080, 1200×1600 and 1600×1200.\n- App Store sizes switch export to H.264 at 30 fps and add a silent sound track if the video has none. Export shows a checklist that includes the 15–30 second length.\n- Auto framing (the new default) picks Fit or Fill for each clip and centres it. iPhone screen recordings fill 886×1920 exactly.\n- Select a clip, then drag it in the preview to move it and pinch to zoom. It snaps to the centre and edges, and the preview updates as you drag.\n- The Adjust screen has a 3×3 snap pad (edges, corners, centre), plus zoom and position sliders.\n- Tapping a clip moves the playhead into it.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.2.0/VertVid-1.2.0.ipa",
+          "size": 2213302,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.1.0",
           "buildVersion": "3",
           "date": "2026-12-11",
@@ -58,6 +67,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.2.0",
+      "identifier": "release-1.2.0",
+      "caption": "Exact sizes, App Store previews and easy positioning**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.2.0"
+    },
     {
       "title": "Vertical Video Editor 1.1.0",
       "identifier": "release-1.1.0",
