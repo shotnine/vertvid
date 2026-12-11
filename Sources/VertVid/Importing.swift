@@ -4,35 +4,27 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A video from the photo library, copied into the app's temporary Imports folder.
+/// A video from the photo library, copied into the media folder.
 struct PickedMovie: Transferable {
-    let url: URL
+    let fileName: String
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .movie) { movie in
-            SentTransferredFile(movie.url)
+            SentTransferredFile(Media.url(movie.fileName))
         } importing: { received in
-            PickedMovie(url: try copyIntoImports(received.file))
+            PickedMovie(fileName: try Media.copyIn(received.file))
         }
     }
-}
-
-/// Copies a file into Imports under a unique name and returns the copy.
-func copyIntoImports(_ source: URL) throws -> URL {
-    let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension
-    let dest = Project.importDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
-    try FileManager.default.copyItem(at: source, to: dest)
-    return dest
 }
 
 extension Project {
     func importFromPhotos(_ items: [PhotosPickerItem]) async {
         importing += items.count
-        var files: [(URL, String)] = []
+        var files: [(String, String)] = []
         for (i, item) in items.enumerated() {
             do {
                 if let movie = try await item.loadTransferable(type: PickedMovie.self) {
-                    files.append((movie.url, "Video \(edit.clips.count + files.count + 1)"))
+                    files.append((movie.fileName, "Video \(edit.clips.count + files.count + 1)"))
                 } else {
                     error = "Couldn't read video \(i + 1) from Photos."
                 }
@@ -41,17 +33,44 @@ extension Project {
             }
             importing -= 1
         }
-        await add(urls: files)
+        await add(files: files)
     }
 
     func importFromFiles(_ urls: [URL]) async {
-        var files: [(URL, String)] = []
+        var files: [(String, String)] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do { files.append((try copyIntoImports(url), url.deletingPathExtension().lastPathComponent)) }
+            do { files.append((try Media.copyIn(url), url.deletingPathExtension().lastPathComponent)) }
             catch { self.error = "Couldn't copy \(url.lastPathComponent): \(error.localizedDescription)" }
         }
-        await add(urls: files)
+        await add(files: files)
+    }
+
+    /// Music or other audio from the Files app.
+    func importMusic(_ url: URL, at time: Double) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let file = try Media.copyIn(url, defaultExtension: "m4a")
+            await addAudio(fileName: file, name: url.deletingPathExtension().lastPathComponent, kind: .music, at: time)
+        } catch {
+            self.error = "Couldn't copy \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    /// Uses a video's soundtrack as background audio.
+    func importSoundtrack(_ item: PhotosPickerItem, at time: Double) async {
+        importing += 1
+        defer { importing -= 1 }
+        do {
+            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                error = "Couldn't read that video from Photos."
+                return
+            }
+            await addAudio(fileName: movie.fileName, name: "Soundtrack", kind: .extracted, at: time)
+        } catch {
+            self.error = "Couldn't read that video from Photos: \(error.localizedDescription)"
+        }
     }
 }

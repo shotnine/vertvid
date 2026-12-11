@@ -4,6 +4,12 @@ import UniformTypeIdentifiers
 import VertVidCore
 
 struct EditTarget: Identifiable { let id: UUID }
+struct CutTarget: Identifiable { let id: Int }
+
+enum FileImport: Identifiable {
+    case videos, music
+    var id: Int { self == .videos ? 0 : 1 }
+}
 
 /// The editor: preview on top, transport, timeline, and a tool bar that changes with the selection.
 struct ContentView: View {
@@ -11,69 +17,96 @@ struct ContentView: View {
     @StateObject private var preview = PreviewModel()
     @State private var pps: Double = 40
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var soundtrackItem: PhotosPickerItem?
     @State private var showPhotos = false
-    @State private var showFiles = false
+    @State private var showSoundtrackPicker = false
+    @State private var fileImport: FileImport?
     @State private var adjusting: EditTarget?
+    @State private var looks: EditTarget?
+    @State private var editingText: EditTarget?
+    @State private var editingAudio: EditTarget?
+    @State private var transitionCut: CutTarget?
+    @State private var showVoiceover = false
     @State private var showExport = false
     @State private var showShape = false
     @State private var showReorder = false
-    @State private var confirmClear = false
+    @State private var confirmNew = false
     @State private var toast: String?
 
     private var clips: [Clip] { project.edit.clips }
+    private var importTypes: [UTType] { fileImport == .music ? [.audio] : [.movie] }
+    private var importMany: Bool { fileImport != .music }
+    private var importShown: Binding<Bool> {
+        Binding(get: { fileImport != nil }, set: { if !$0 { fileImport = nil } })
+    }
+    private var errorShown: Binding<Bool> {
+        Binding(get: { project.error != nil }, set: { if !$0 { project.error = nil } })
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if clips.isEmpty { emptyState } else { editor }
-            }
-            .navigationTitle("Vertical Video Editor")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar }
-            .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,
-                          selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current)
-            .onChange(of: photoItems) { _, items in
-                guard !items.isEmpty else { return }
-                Task {
-                    await project.importFromPhotos(items)
-                    photoItems = []
-                }
-            }
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-                switch result {
-                case let .success(urls): Task { await project.importFromFiles(urls) }
-                case let .failure(err): project.error = err.localizedDescription
-                }
-            }
-            .onChange(of: clips.count) { old, new in
-                // Zoom so a fresh project fills about one and a half screen widths.
-                if old == 0, new > 0 {
-                    let total = max(project.edit.totalDuration, 1)
-                    pps = min(max(UIScreen.main.bounds.width * 1.5 / total, TimelineStrip.minPPS), 120)
-                }
-            }
-            .sheet(item: $adjusting) { target in
-                ClipEditor(project: project, clipID: target.id)
-            }
-            .sheet(isPresented: $showExport) {
-                ExportView(project: project)
-            }
-            .sheet(isPresented: $showShape) {
-                ShapeSheet(project: project).presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $showReorder) {
-                ReorderSheet(project: project)
-            }
-            .alert("Something went wrong", isPresented: Binding(get: { project.error != nil },
-                                                               set: { if !$0 { project.error = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(project.error ?? "")
-            }
-            .confirmationDialog("Remove all clips?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Remove All", role: .destructive) { project.clear() }
+            content
+                .navigationTitle("Vertical Video Editor")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+                .modifier(SheetsModifier(project: project, preview: preview, adjusting: $adjusting, looks: $looks,
+                                         editingText: $editingText, editingAudio: $editingAudio,
+                                         transitionCut: $transitionCut, showVoiceover: $showVoiceover,
+                                         showExport: $showExport, showShape: $showShape, showReorder: $showReorder))
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,
+                      selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task {
+                await project.importFromPhotos(items)
+                photoItems = []
             }
         }
+        .fileImporter(isPresented: importShown, allowedContentTypes: importTypes, allowsMultipleSelection: importMany) { result in
+            handleImport(result)
+        }
+        .onChange(of: clips.count) { old, new in
+            // Zoom so a fresh project fills about one and a half screen widths.
+            if old == 0, new > 0 { fitZoom() }
+        }
+        .onAppear { if !clips.isEmpty { fitZoom() } }
+        .alert("Something went wrong", isPresented: errorShown) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(project.error ?? "")
+        }
+        .confirmationDialog("Start a new project?", isPresented: $confirmNew, titleVisibility: .visible) {
+            Button("New Project", role: .destructive) {
+                preview.pause()
+                project.newProject()
+            }
+        } message: {
+            Text("This removes all clips, text and music from the current project. Export first if you want to keep it.")
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if clips.isEmpty { emptyState } else { editor }
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        let kind = fileImport
+        switch result {
+        case let .success(urls):
+            let at = preview.time
+            Task {
+                if kind == .music, let url = urls.first { await project.importMusic(url, at: at) }
+                else { await project.importFromFiles(urls) }
+            }
+        case let .failure(err):
+            project.error = err.localizedDescription
+        }
+    }
+
+    private func fitZoom() {
+        let total = max(project.edit.totalDuration, 1)
+        pps = min(max(UIScreen.main.bounds.width * 1.5 / total, TimelineStrip.minPPS), 120)
     }
 
     // MARK: Editor
@@ -82,42 +115,55 @@ struct ContentView: View {
         let canvas = project.edit.canvas(.source)
         let small = Canvas.preview(canvas, longSide: 1280)
         return VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                PlayerSurface(player: preview.player)
-                    .aspectRatio(small.w / small.h, contentMode: .fit)
-                if let i = project.selectedIndex {
-                    PositionOverlay(project: project, preview: preview, index: i, canvas: canvas)
-                }
-                if let failed = preview.failed {
-                    Text(failed).font(.footnote).foregroundStyle(.white.opacity(0.8)).padding()
-                }
-                if let toast {
-                    Text(toast)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 12)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { preview.togglePlay() }
-            .onChange(of: project.edit) { _, edit in
-                preview.applyLayout(edit, canvas: small)
-            }
-            .task(id: PreviewKey(edit: project.edit.structural, canvas: canvas, seek: .keep)) {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                guard !Task.isCancelled else { return }
-                await preview.rebuild(project.edit, canvas: small, seek: .keep)
-            }
-
+            previewArea(canvas: canvas, small: small)
             transport
-            TimelineStrip(project: project, preview: preview, pps: $pps)
+            TimelineStrip(project: project, preview: preview, pps: $pps) { transitionCut = CutTarget(id: $0) }
             Divider()
             toolStrip
+        }
+    }
+
+    private func previewArea(canvas: Size2, small: Size2) -> some View {
+        ZStack {
+            Color.black
+            PlayerSurface(player: preview.player)
+                .aspectRatio(small.w / small.h, contentMode: .fit)
+            if let failed = preview.failed {
+                Text(failed).font(.footnote).foregroundStyle(.white.opacity(0.8)).padding()
+            }
+            previewOverlay(canvas: canvas)
+                .aspectRatio(small.w / small.h, contentMode: .fit)
+            if let toast {
+                Text(toast)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 12)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: project.edit) { _, edit in
+            preview.applyLayout(edit, canvas: small)
+        }
+        .task(id: PreviewKey(edit: project.edit.structural, canvas: canvas, seek: .keep)) {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            await preview.rebuild(project.edit, canvas: small, seek: .keep)
+        }
+    }
+
+    @ViewBuilder private func previewOverlay(canvas: Size2) -> some View {
+        if let i = project.selectedClipIndex {
+            PositionOverlay(project: project, preview: preview, index: i, canvas: canvas)
+        } else if let i = project.selectedTextIndex {
+            TextOverlay(project: project, preview: preview, index: i, canvas: canvas) {
+                editingText = EditTarget(id: project.edit.texts[i].id)
+            }
+        } else {
+            PreviewTapLayer(project: project, preview: preview, canvas: canvas)
         }
     }
 
@@ -133,25 +179,38 @@ struct ContentView: View {
             }
             Button {
                 project.edit.removeAudio.toggle()
-                flash(project.edit.removeAudio ? "All audio removed" : "Audio on")
+                flash(project.edit.removeAudio ? "Original sound off" : "Original sound on")
             } label: {
                 Image(systemName: project.edit.removeAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(project.edit.removeAudio ? .orange : .accentColor)
+                    .foregroundStyle(project.edit.removeAudio ? Color.orange : Color.accentColor)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .accessibilityLabel(project.edit.removeAudio ? "Turn audio on" : "Remove all audio")
+            .accessibilityLabel(project.edit.removeAudio ? "Turn original sound on" : "Turn original sound off")
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
+        .photosPicker(isPresented: $showSoundtrackPicker, selection: $soundtrackItem, matching: .videos,
+                      preferredItemEncoding: .current)
+        .onChange(of: soundtrackItem) { _, item in
+            guard let item else { return }
+            Task {
+                await project.importSoundtrack(item, at: 0)
+                soundtrackItem = nil
+            }
+        }
     }
 
     // MARK: Tools
 
-    @ViewBuilder private var toolStrip: some View {
+    private var toolStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                if let i = project.selectedIndex {
+                if let i = project.selectedClipIndex {
                     clipTools(i)
+                } else if let i = project.selectedTextIndex {
+                    textTools(i)
+                } else if let i = project.selectedAudioIndex {
+                    audioTools(i)
                 } else {
                     projectTools
                 }
@@ -166,18 +225,32 @@ struct ContentView: View {
         Tool("Split", "scissors") { split() }
         Menu {
             Button { showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
-            Button { showFiles = true } label: { Label("From Files", systemImage: "folder") }
-        } label: { ToolLabel(title: "Add", icon: "plus.rectangle.on.rectangle") }
+            Button { fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
+        } label: { ToolLabel(title: "Add Clip", icon: "plus.rectangle.on.rectangle") }
+        Tool("Text", "textformat") {
+            preview.pause()
+            let t = project.addText(at: preview.time)
+            editingText = EditTarget(id: t.id)
+        }
+        Menu {
+            Button { fileImport = .music } label: { Label("Music from Files", systemImage: "music.note") }
+            Button { showSoundtrackPicker = true } label: { Label("Sound from a Video", systemImage: "film") }
+            Button { showVoiceover = true } label: { Label("Record Voiceover", systemImage: "mic") }
+        } label: { ToolLabel(title: "Audio", icon: "music.note.list") }
+        Tool("Transitions", "square.split.2x1") { openTransitionNearPlayhead() }
         Tool("Shape", "aspectratio") { showShape = true }
-        Tool(project.edit.removeAudio ? "Audio Off" : "Audio On",
+        Tool(project.edit.removeAudio ? "Sound Off" : "Sound On",
              project.edit.removeAudio ? "speaker.slash.fill" : "speaker.wave.2.fill",
              tint: project.edit.removeAudio ? .orange : nil) {
             project.edit.removeAudio.toggle()
         }
         Tool("Reorder", "arrow.up.arrow.down") { showReorder = true }
-        Text("Tap a clip to edit it")
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.leading, 6)
+    }
+
+    private func openTransitionNearPlayhead() {
+        guard clips.count > 1 else { flash("Add another clip to use transitions"); return }
+        let i = TimelineMath.locate(project.edit.segments, time: preview.time)?.index ?? 0
+        transitionCut = CutTarget(id: min(i, clips.count - 2))
     }
 
     @ViewBuilder private func clipTools(_ i: Int) -> some View {
@@ -185,15 +258,33 @@ struct ContentView: View {
         Tool("Done", "checkmark.circle") { project.selection = nil }
         Tool("Split", "scissors") { split() }
         Tool("Adjust", "slider.horizontal.3") { adjusting = EditTarget(id: clip.id) }
+        Tool("Look", "camera.filters", tint: hasLook(clip) ? .accentColor : nil) { looks = EditTarget(id: clip.id) }
+        speedMenu(i, clip)
+        volumeMenu(i, clip)
+        framingMenu(i, clip)
+        Tool("Rotate", "rotate.right") {
+            project.edit.clips[i].layout.quarterTurns = (clip.layout.quarterTurns + 1) % 4
+        }
+        Tool("Duplicate", "plus.square.on.square") { project.duplicate(clip) }
+        Tool("Delete", "trash", tint: .red) {
+            project.remove(clip)
+            preview.time = min(preview.time, project.edit.totalDuration)
+        }
+    }
+
+    private func hasLook(_ c: Clip) -> Bool { c.filter != .none || !c.adjust.isDefault || c.kenBurns != .none }
+
+    private func speedMenu(_ i: Int, _ clip: Clip) -> some View {
         Menu {
-            ForEach([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { s in
-                Button { project.edit.clips[i].speed = s } label: {
-                    if clip.speed == s { Label(speedLabel(s), systemImage: "checkmark") } else { Text(speedLabel(s)) }
-                }
+            ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { s in
+                Button { project.edit.clips[i].speed = s } label: { check(speedLabel(s), clip.speed == s) }
             }
         } label: {
             ToolLabel(title: clip.speed == 1 ? "Speed" : speedLabel(clip.speed), icon: "gauge.with.dots.needle.67percent")
         }
+    }
+
+    private func volumeMenu(_ i: Int, _ clip: Clip) -> some View {
         Menu {
             Button { project.edit.clips[i].muted.toggle() } label: {
                 Label(clip.muted ? "Unmute" : "Mute", systemImage: clip.muted ? "speaker.wave.2" : "speaker.slash")
@@ -203,10 +294,7 @@ struct ContentView: View {
                 Button {
                     project.edit.clips[i].volume = Float(v)
                     project.edit.clips[i].muted = false
-                } label: {
-                    let on = !clip.muted && abs(Double(clip.volume) - v) < 0.01
-                    if on { Label("\(Int(v * 100))%", systemImage: "checkmark") } else { Text("\(Int(v * 100))%") }
-                }
+                } label: { check("\(Int(v * 100))%", !clip.muted && abs(Double(clip.volume) - v) < 0.01) }
             }
         } label: {
             ToolLabel(title: clip.muted ? "Muted" : (clip.volume < 1 ? "\(Int(clip.volume * 100))%" : "Volume"),
@@ -214,7 +302,13 @@ struct ContentView: View {
                       tint: clip.muted ? .orange : nil)
         }
         .disabled(!clip.hasAudio)
-        Menu {
+    }
+
+    private func framingMenu(_ i: Int, _ clip: Clip) -> some View {
+        let mode = clip.effectiveLayout(project.edit.canvas(.source)).mode
+        let title = clip.layout.auto ? "Auto" : (mode == .fit ? "Fit" : "Fill")
+        let icon = clip.layout.auto ? "wand.and.stars" : (mode == .fit ? "rectangle.inset.filled" : "crop")
+        return Menu {
             Button { project.edit.clips[i].layout.resetFraming() } label: {
                 Label("Auto: best fit, centred", systemImage: "wand.and.stars")
             }
@@ -226,18 +320,81 @@ struct ContentView: View {
                 project.edit.clips[i].layout.offsetY = 0
             } label: { Label("Centre", systemImage: "align.horizontal.center") }
         } label: {
-            let mode = clip.effectiveLayout(project.edit.canvas(.source)).mode
-            ToolLabel(title: clip.layout.auto ? "Auto" : (mode == .fit ? "Fit" : "Fill"),
-                      icon: clip.layout.auto ? "wand.and.stars" : (mode == .fit ? "rectangle.inset.filled" : "crop"))
+            ToolLabel(title: title, icon: icon)
         }
-        Tool("Rotate", "rotate.right") {
-            project.edit.clips[i].layout.quarterTurns = (clip.layout.quarterTurns + 1) % 4
+    }
+
+    @ViewBuilder private func textTools(_ i: Int) -> some View {
+        let item = project.edit.texts[i]
+        Tool("Done", "checkmark.circle") { project.selection = nil }
+        Tool("Edit", "character.cursor.ibeam") { editingText = EditTarget(id: item.id) }
+        Menu {
+            Picker("In", selection: Binding(get: { item.animIn }, set: { project.edit.texts[i].animIn = $0 })) {
+                ForEach(TextAnimation.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            Picker("Out", selection: Binding(get: { item.animOut }, set: { project.edit.texts[i].animOut = $0 })) {
+                ForEach(TextAnimation.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+        } label: { ToolLabel(title: "Animate", icon: "sparkles") }
+        Tool("Full Length", "arrow.left.and.right") {
+            project.edit.texts[i].start = 0
+            project.edit.texts[i].length = max(project.edit.totalDuration, 0.2)
         }
-        Tool("Duplicate", "plus.square.on.square") { project.duplicate(clip) }
-        Tool("Delete", "trash", tint: .red) {
-            project.remove(clip)
-            preview.time = min(preview.time, project.edit.totalDuration)
+        Tool("Centre", "align.horizontal.center") {
+            project.edit.texts[i].centerX = 0.5
+            project.edit.texts[i].centerY = 0.5
         }
+        Tool("Duplicate", "plus.square.on.square") { project.duplicateText(item) }
+        Tool("Delete", "trash", tint: .red) { project.removeText(item.id) }
+    }
+
+    @ViewBuilder private func audioTools(_ i: Int) -> some View {
+        let item = project.edit.audio[i]
+        Tool("Done", "checkmark.circle") { project.selection = nil }
+        Tool("Edit", "slider.horizontal.3") { editingAudio = EditTarget(id: item.id) }
+        Menu {
+            ForEach([1.0, 0.75, 0.5, 0.25, 0.1], id: \.self) { v in
+                Button { project.edit.audio[i].volume = Float(v) } label: {
+                    check("\(Int(v * 100))%", abs(Double(item.volume) - v) < 0.01)
+                }
+            }
+        } label: { ToolLabel(title: "\(Int((item.volume * 100).rounded()))%", icon: "speaker.wave.2.fill") }
+        fadeMenu(i, item)
+        if item.kind != .voice {
+            Tool(item.loop ? "Loop On" : "Loop Off", "repeat", tint: item.loop ? .accentColor : nil) {
+                project.edit.audio[i].loop.toggle()
+                if !project.edit.audio[i].loop {
+                    project.edit.audio[i].length = min(item.length, project.edit.audio[i].maxLength)
+                }
+            }
+        }
+        Tool("Fit Video", "arrow.left.and.right") {
+            project.edit.audio[i].start = 0
+            project.edit.audio[i].length = min(max(project.edit.totalDuration, 0.2), project.edit.audio[i].maxLength)
+        }
+        Tool("Delete", "trash", tint: .red) { project.removeAudioItem(item.id) }
+    }
+
+    private func fadeMenu(_ i: Int, _ item: AudioItem) -> some View {
+        let steps = [0.0, 0.5, 1.0, 2.0, 3.0]
+        return Menu {
+            Section("Fade in") {
+                ForEach(steps, id: \.self) { v in
+                    Button { project.edit.audio[i].fadeIn = v } label: { check(fadeText(v), item.fadeIn == v) }
+                }
+            }
+            Section("Fade out") {
+                ForEach(steps, id: \.self) { v in
+                    Button { project.edit.audio[i].fadeOut = v } label: { check(fadeText(v), item.fadeOut == v) }
+                }
+            }
+        } label: { ToolLabel(title: "Fade", icon: "waveform.path.ecg") }
+    }
+
+    private func fadeText(_ v: Double) -> String { v == 0 ? "Off" : String(format: "%g s", v) }
+
+    @ViewBuilder private func check(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 
     private func setMode(_ i: Int, _ mode: FitMode) {
@@ -270,13 +427,13 @@ struct ContentView: View {
             Spacer()
             Image(systemName: "film.stack").font(.system(size: 54)).foregroundStyle(.tint)
             Text("Join and edit videos").font(.title3.bold())
-            Text("Add clips in the order you want them. Split, trim, mute and speed them up on the timeline, and keep the original shape (great for vertical screen recordings) or pick 16:9, 1:1, 4:5 and more.")
+            Text("Add clips in the order you want them. Split, trim and speed them up on the timeline. Add transitions, text and music, and keep the original shape (great for vertical screen recordings) or pick any size.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button { showPhotos = true } label: {
                 Label("Choose from Photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
-            Button { showFiles = true } label: {
+            Button { fileImport = .videos } label: {
                 Label("Choose from Files", systemImage: "folder").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large)
@@ -294,8 +451,8 @@ struct ContentView: View {
             if !clips.isEmpty || project.canUndo || project.canRedo {
                 Menu {
                     Button { showReorder = true } label: { Label("Reorder Clips", systemImage: "arrow.up.arrow.down") }
-                    Button { showShape = true } label: { Label("Shape & Bars", systemImage: "aspectratio") }
-                    Button(role: .destructive) { confirmClear = true } label: { Label("Remove All Clips", systemImage: "trash") }
+                    Button { showShape = true } label: { Label("Shape & Size", systemImage: "aspectratio") }
+                    Button(role: .destructive) { confirmNew = true } label: { Label("New Project", systemImage: "doc.badge.plus") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -312,6 +469,7 @@ struct ContentView: View {
             if !clips.isEmpty {
                 Button {
                     preview.pause()
+                    project.saveNow()
                     showExport = true
                 } label: {
                     Text("Export").bold()
@@ -319,6 +477,36 @@ struct ContentView: View {
                 .disabled(project.importing > 0)
             }
         }
+    }
+}
+
+/// All the editor's sheets, kept apart so the main view type-checks quickly.
+struct SheetsModifier: ViewModifier {
+    @ObservedObject var project: Project
+    @ObservedObject var preview: PreviewModel
+    @Binding var adjusting: EditTarget?
+    @Binding var looks: EditTarget?
+    @Binding var editingText: EditTarget?
+    @Binding var editingAudio: EditTarget?
+    @Binding var transitionCut: CutTarget?
+    @Binding var showVoiceover: Bool
+    @Binding var showExport: Bool
+    @Binding var showShape: Bool
+    @Binding var showReorder: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $adjusting) { ClipEditor(project: project, clipID: $0.id) }
+            .sheet(item: $looks) { LooksSheet(project: project, clipID: $0.id).presentationDetents([.medium, .large]) }
+            .sheet(item: $editingText) { TextEditorSheet(project: project, id: $0.id).presentationDetents([.medium, .large]) }
+            .sheet(item: $editingAudio) { AudioSheet(project: project, id: $0.id).presentationDetents([.medium, .large]) }
+            .sheet(item: $transitionCut) { TransitionSheet(project: project, index: $0.id).presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $showVoiceover) {
+                VoiceoverPanel(project: project, preview: preview).presentationDetents([.height(320)])
+            }
+            .sheet(isPresented: $showExport) { ExportView(project: project) }
+            .sheet(isPresented: $showShape) { ShapeSheet(project: project).presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $showReorder) { ReorderSheet(project: project) }
     }
 }
 
@@ -491,13 +679,7 @@ struct ClipRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if let thumb = clip.thumbnail {
-                    Image(uiImage: thumb).resizable().scaledToFill()
-                } else {
-                    Color.gray.opacity(0.3)
-                }
-            }
+            ThumbTile(url: clip.url, time: min(clip.start + 0.5, clip.end))
             .frame(width: 54, height: 54)
             .clipShape(RoundedRectangle(cornerRadius: 8))
 

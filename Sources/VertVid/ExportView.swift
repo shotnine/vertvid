@@ -111,7 +111,8 @@ struct ExportView: View {
     }
 
     private var hasSoundTrack: Bool {
-        project.edit.silentAudio || (!project.edit.removeAudio && project.edit.clips.contains { $0.hasAudio && !$0.muted })
+        project.edit.silentAudio || !project.edit.audio.isEmpty
+            || (!project.edit.removeAudio && project.edit.clips.contains { $0.hasAudio && !$0.muted })
     }
 
     private var appStoreReady: Bool { project.codec == .h264 && fps <= 30 && hasSoundTrack }
@@ -126,11 +127,15 @@ struct ExportView: View {
     }
 
     private var soundSummary: String {
-        if project.edit.removeAudio { return project.edit.silentAudio ? "Silent track" : "Removed" }
+        let extra = project.edit.audio.isEmpty ? "" : " + \(project.edit.audio.count) music/voice"
+        if project.edit.removeAudio {
+            if !project.edit.audio.isEmpty { return "Original off" + extra }
+            return project.edit.silentAudio ? "Silent track" : "Removed"
+        }
         let withSound = project.edit.clips.filter { $0.hasAudio && !$0.muted }.count
-        if withSound == 0 { return "None" }
-        if withSound == project.edit.clips.count { return "On" }
-        return "\(withSound) of \(project.edit.clips.count) clips"
+        if withSound == 0 { return project.edit.audio.isEmpty ? "None" : "Music/voice only" }
+        if withSound == project.edit.clips.count { return "On" + extra }
+        return "\(withSound) of \(project.edit.clips.count) clips" + extra
     }
 
     private func row(_ title: String, _ value: String) -> some View {

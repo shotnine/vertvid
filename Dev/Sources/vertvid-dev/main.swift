@@ -138,5 +138,51 @@ do {
     check(TimelineMath.splitPoint(segs[0], offset: 9.95) == nil, "no split right at the end")
 }
 
+// Transitions overlap neighbouring clips.
+do {
+    let segs = [Segment(start: 0, end: 4, transitionOut: 1), Segment(start: 0, end: 4, transitionOut: 3), Segment(start: 0, end: 2)]
+    let o = TimelineMath.overlaps(segs)
+    check(o == [1, 1, 0], "overlaps capped at half a neighbour: \(o)")
+    let p = TimelineMath.placements(segs)
+    check(p.map(\.start) == [0, 3, 6], "starts move back by the overlap: \(p.map(\.start))")
+    check(near(TimelineMath.total(segs), 8), "total = 4 + 4 + 2 - 1 - 1")
+    check(near(p[0].visibleEnd, 3.5) && near(p[1].visibleStart, 3.5) && near(p[1].visibleEnd, 6.5) && near(p[2].visibleStart, 6.5),
+          "visible strips are contiguous")
+    let l = TimelineMath.locate(segs, time: 3.2)!
+    check(l.index == 0 && near(l.offset, 3.2), "inside the first half of a transition is the outgoing clip")
+    let l2 = TimelineMath.locate(segs, time: 3.6)!
+    check(l2.index == 1 && near(l2.offset, 0.6), "second half is the incoming clip, offset from its real start")
+    check(TimelineMath.locate(segs, time: 8)!.index == 2, "end is the last clip")
+}
+
+do {
+    let mid = TransitionFrame.at(.dissolve, progress: 0.5)
+    check(near(mid.bOpacity, 0.5) && near(mid.aOpacity, 1), "dissolve halfway")
+    let fb = TransitionFrame.at(.fadeBlack, progress: 0.25)
+    check(fb.bOpacity == 0 && fb.throughAmount > 0 && fb.throughAmount < 1, "fade black first half hides B")
+    let fb2 = TransitionFrame.at(.fadeBlack, progress: 0.5)
+    check(near(fb2.throughAmount, 1), "fade black fully black in the middle")
+    let push = TransitionFrame.at(.pushLeft, progress: 1)
+    check(near(push.aOffset.x, -1) && near(push.bOffset.x, 0), "push left ends with B in place")
+    let wipe = TransitionFrame.at(.wipeRight, progress: 0)
+    check(wipe.wipe!.w == 0, "wipe starts with nothing revealed")
+}
+
+do {
+    let s0 = TextMotion.state(at: 1, start: 1, length: 3, animIn: .fade, animOut: .fade)
+    check(near(s0.opacity, 0), "fade in starts transparent")
+    let s1 = TextMotion.state(at: 2, start: 1, length: 3, animIn: .fade, animOut: .fade)
+    check(near(s1.opacity, 1) && near(s1.scale, 1), "fully shown in the middle")
+    check(!TextMotion.state(at: 0.5, start: 1, length: 3, animIn: .none, animOut: .none).visible, "hidden before start")
+    check(!TextMotion.state(at: 4.1, start: 1, length: 3, animIn: .none, animOut: .none).visible, "hidden after end")
+    let pop = TextMotion.state(at: 1.32, start: 1, length: 3, animIn: .pop, animOut: .none)
+    check(pop.scale > 1, "pop overshoots: \(pop.scale)")
+    let rise = TextMotion.state(at: 1.0, start: 1, length: 3, animIn: .slideUp, animOut: .none)
+    check(rise.dy > 0, "rise starts below")
+    check(near(KenBurns.zoomIn.motion(1).zoom, 1.2) && near(KenBurns.panLeft.motion(0.5).dx, 0), "Ken Burns ends")
+    check(near(AudioEnvelope.gain(at: 0.5, length: 10, fadeIn: 1, fadeOut: 2), 0.5), "fade in halfway")
+    check(near(AudioEnvelope.gain(at: 9, length: 10, fadeIn: 1, fadeOut: 2), 0.5), "fade out halfway")
+}
+
 print(failures == 0 ? "\nAll checks passed" : "\n\(failures) failed")
 exit(failures == 0 ? 0 : 1)

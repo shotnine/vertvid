@@ -27,6 +27,8 @@ struct ClipEditor: View {
         let clip = project.edit.clips[i]
         var single = project.edit
         single.clips = [clip]
+        single.texts = []
+        single.audio = []
         let canvas = project.edit.canvas(.source)
         let minLength = TimelineMath.minLength
 

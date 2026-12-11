@@ -1,32 +1,25 @@
 import AVFoundation
-import VertVidCore
 import UIKit
+import VertVidCore
 
-/// Builds the joined timeline: one video track (each clip placed on the canvas by its own transform)
-/// and one audio track holding only the clips that keep their sound.
+/// Where a clip ended up in the composition.
+struct PlacedClip {
+    let id: UUID
+    let trackID: CMPersistentTrackID
+    let start: Double
+    let length: Double
+    let overlapIn: Double
+    let overlapOut: Double
+}
+
+/// The built timeline: clips alternate between two video tracks (A/B roll) so transitions can overlap them,
+/// a custom compositor draws each frame, and an audio mix handles volumes, crossfades and music fades.
 struct Composed {
     let composition: AVMutableComposition
     let videoComposition: AVMutableVideoComposition
     let audioMix: AVMutableAudioMix?
-    let videoTrack: AVMutableCompositionTrack
-    /// Where each clip sits in the composition, in order.
-    let placed: [(id: UUID, range: CMTimeRange)]
+    let placed: [PlacedClip]
     var duration: CMTime { composition.duration }
-
-    /// A new video composition with only the framing (and bar colour) changed, for instant preview while
-    /// dragging. Nil when the clips themselves changed and a full rebuild is needed.
-    func relayout(_ edit: EditSettings, canvas: Size2) -> AVVideoComposition? {
-        let clips = edit.clips.filter { $0.trimmedDuration > 0.05 }
-        guard clips.map(\.id) == placed.map(\.id),
-              let vc = videoComposition.mutableCopy() as? AVMutableVideoComposition else { return nil }
-        vc.instructions = zip(clips, placed).map { clip, p in
-            Composer.instruction(for: clip, range: p.range, track: videoTrack, edit: edit, canvas: canvas)
-        }
-        if let last = vc.instructions.last as? AVMutableVideoCompositionInstruction, duration > last.timeRange.end {
-            last.timeRange = CMTimeRange(start: last.timeRange.start, end: duration)
-        }
-        return vc
-    }
 
     func playerItem() -> AVPlayerItem {
         let item = AVPlayerItem(asset: composition)
@@ -36,105 +29,211 @@ struct Composed {
         item.audioTimePitchAlgorithm = .spectral
         return item
     }
+
+    /// A new video composition with only the look changed (framing, filters, text, bars), for instant preview
+    /// while editing. Nil when the clips themselves changed and a full rebuild is needed.
+    func relayout(_ edit: EditSettings, canvas: Size2) -> AVVideoComposition? {
+        guard edit.clips.map(\.id) == placed.map(\.id),
+              let vc = videoComposition.mutableCopy() as? AVMutableVideoComposition else { return nil }
+        vc.instructions = Composer.instructions(edit, canvas: canvas, placed: placed, duration: duration)
+        return vc
+    }
 }
 
 enum Composer {
     static let timescale: CMTimeScale = 600
+    static func cm(_ s: Double) -> CMTime { CMTime(seconds: max(s, 0), preferredTimescale: timescale) }
 
     static func build(_ edit: EditSettings, canvas: Size2, frameRate: Int32) async throws -> Composed {
-        let clips = edit.clips.filter { $0.trimmedDuration > 0.05 }
+        let clips = edit.clips
         guard !clips.isEmpty else { throw ClipError.noClips }
+        let placements = edit.placements
 
         let comp = AVMutableComposition()
-        guard let video = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-            throw ClipError.exportFailed("couldn't make a video track")
+        var videoTracks: [AVMutableCompositionTrack] = []
+        for _ in 0..<min(2, clips.count) {
+            guard let t = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                throw ClipError.exportFailed("couldn't make a video track")
+            }
+            videoTracks.append(t)
         }
-        let wantsAudio = !edit.removeAudio && clips.contains { !$0.muted && $0.hasAudio }
-        let audio = wantsAudio ? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) : nil
+        var clipAudio: [AVMutableCompositionTrack?] = [nil, nil]
+        var mixParams: [AVMutableAudioMixInputParameters] = []
+        var clipParams: [AVMutableAudioMixInputParameters?] = [nil, nil]
+        var placed: [PlacedClip] = []
 
-        var instructions: [AVMutableVideoCompositionInstruction] = []
-        var placed: [(id: UUID, range: CMTimeRange)] = []
-        var cursor = CMTime.zero
-        let audioParams = audio.map { AVMutableAudioMixInputParameters(track: $0) }
-
-        for clip in clips {
+        for (i, clip) in clips.enumerated() {
+            let pl = placements[i]
+            let at = cm(pl.start)
             let asset = AVURLAsset(url: clip.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             guard let srcVideo = try await asset.loadTracks(withMediaType: .video).first else {
                 throw ClipError.noVideo(clip.name)
             }
             let trackRange = try await srcVideo.load(.timeRange)
-            let wanted = CMTimeRange(start: trackRange.start + CMTime(seconds: clip.start, preferredTimescale: timescale),
-                                     end: trackRange.start + CMTime(seconds: clip.end, preferredTimescale: timescale))
+            let wanted = CMTimeRange(start: trackRange.start + cm(clip.start), end: trackRange.start + cm(clip.end))
             let range = wanted.intersection(trackRange)
-            guard range.duration > .zero else { continue }
-
-            try video.insertTimeRange(range, of: srcVideo, at: cursor)
-
+            guard range.duration > .zero else { throw ClipError.noVideo(clip.name) }
             let speed = min(max(clip.speed, 0.1), 10)
-            var length = range.duration
-            if abs(speed - 1) > 0.001 {
-                // Scaling the composition's range changes the speed of every track inside it.
-                length = CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / speed)
-            }
-            audioParams?.setVolume(clip.muted ? 0 : min(max(clip.volume, 0), 1), at: cursor)
+            let length = abs(speed - 1) > 0.001 ? CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / speed) : range.duration
 
-            if let audio, !clip.muted, let srcAudio = try await asset.loadTracks(withMediaType: .audio).first {
-                // The audio can start later or end sooner than the video: only take the overlap.
-                let audioRange = try await srcAudio.load(.timeRange)
-                let overlap = range.intersection(audioRange)
-                if overlap.duration > .zero {
-                    try audio.insertTimeRange(overlap, of: srcAudio, at: cursor + (overlap.start - range.start))
+            let video = videoTracks[i % 2]
+            pad(video, to: at)
+            try video.insertTimeRange(range, of: srcVideo, at: at)
+            if length != range.duration {
+                video.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
+            }
+
+            if !edit.removeAudio, !clip.muted, clip.volume > 0,
+               let srcAudio = try await asset.loadTracks(withMediaType: .audio).first {
+                let slot = i % 2
+                if clipAudio[slot] == nil {
+                    clipAudio[slot] = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                    if let t = clipAudio[slot] {
+                        let p = AVMutableAudioMixInputParameters(track: t)
+                        clipParams[slot] = p
+                        mixParams.append(p)
+                    }
+                }
+                if let audio = clipAudio[slot], let params = clipParams[slot] {
+                    let audioRange = try await srcAudio.load(.timeRange)
+                    let overlap = range.intersection(audioRange)
+                    if overlap.duration > .zero {
+                        pad(audio, to: at)
+                        try audio.insertTimeRange(overlap, of: srcAudio, at: at + (overlap.start - range.start))
+                        pad(audio, to: at + range.duration)
+                        if length != range.duration {
+                            audio.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
+                        }
+                        // Crossfade with neighbours during transitions.
+                        let v = min(max(clip.volume, 0), 1)
+                        if pl.overlapIn > 0 {
+                            params.setVolumeRamp(fromStartVolume: 0, toEndVolume: v, timeRange: CMTimeRange(start: at, duration: cm(pl.overlapIn)))
+                        } else {
+                            params.setVolume(v, at: at)
+                        }
+                        if pl.overlapOut > 0 {
+                            let end = at + length
+                            params.setVolumeRamp(fromStartVolume: v, toEndVolume: 0,
+                                                 timeRange: CMTimeRange(start: end - cm(pl.overlapOut), end: end))
+                        }
+                    }
                 }
             }
-            if length != range.duration {
-                comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
-            }
-
-            let slot = CMTimeRange(start: cursor, duration: length)
-            instructions.append(instruction(for: clip, range: slot, track: video, edit: edit, canvas: canvas))
-            placed.append((clip.id, slot))
-
-            cursor = cursor + length
+            placed.append(PlacedClip(id: clip.id, trackID: video.trackID, start: pl.start, length: length.seconds,
+                                     overlapIn: pl.overlapIn, overlapOut: pl.overlapOut))
         }
-        guard !instructions.isEmpty else { throw ClipError.noClips }
+
+        let videoEnd = comp.duration
+        let total = videoEnd.seconds
+
+        // Music and voiceovers, each on its own track, cut off at the end of the video.
+        for item in edit.audio where item.start < total {
+            let asset = AVURLAsset(url: item.url)
+            guard let src = try await asset.loadTracks(withMediaType: .audio).first,
+                  let track = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { continue }
+            let srcRange = try await src.load(.timeRange)
+            let srcLen = srcRange.duration.seconds
+            let L = min(item.length, total - item.start)
+            guard L > 0.05, srcLen > item.sourceStart + 0.05 else { continue }
+            pad(track, to: cm(item.start))
+            var t = 0.0
+            var pos = item.sourceStart
+            while t < L - 0.01 {
+                let chunk = min(srcLen - pos, L - t)
+                try track.insertTimeRange(CMTimeRange(start: srcRange.start + cm(pos), duration: cm(chunk)),
+                                          of: src, at: cm(item.start + t))
+                t += chunk
+                guard item.loop else { break }
+                pos = 0
+            }
+            let p = AVMutableAudioMixInputParameters(track: track)
+            let v = min(max(item.volume, 0), 1)
+            let fi = min(item.fadeIn, L / 2), fo = min(item.fadeOut, L / 2)
+            if fi > 0 {
+                p.setVolumeRamp(fromStartVolume: 0, toEndVolume: v, timeRange: CMTimeRange(start: cm(item.start), duration: cm(fi)))
+            } else {
+                p.setVolume(v, at: cm(item.start))
+            }
+            if fo > 0 {
+                p.setVolumeRamp(fromStartVolume: v, toEndVolume: 0,
+                                timeRange: CMTimeRange(start: cm(item.start + L - fo), duration: cm(fo)))
+            }
+            mixParams.append(p)
+        }
 
         // App Store Connect rejects previews without an audio track, so add silence when there's none.
-        if edit.silentAudio, audio == nil,
+        if edit.silentAudio, comp.tracks(withMediaType: .audio).allSatisfy({ $0.segments.isEmpty }),
            let silent = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try await fillWithSilence(silent, duration: comp.duration)
+            try await fillWithSilence(silent, duration: videoEnd)
         }
-
-        // Instructions must cover the whole composition with no gaps; stretch the last one to the real end.
-        if let last = instructions.last, comp.duration > last.timeRange.end {
-            last.timeRange = CMTimeRange(start: last.timeRange.start, end: comp.duration)
-        }
+        // Remove empty audio tracks (they can upset some players).
+        for t in comp.tracks(withMediaType: .audio) where t.segments.isEmpty { comp.removeTrack(t) }
+        mixParams.removeAll { p in !comp.tracks(withMediaType: .audio).contains { $0.trackID == p.trackID } }
 
         let vc = AVMutableVideoComposition()
+        vc.customVideoCompositorClass = VVCompositor.self
         vc.renderSize = canvas.cg
         vc.frameDuration = CMTime(value: 1, timescale: frameRate)
-        vc.instructions = instructions
-        // Render in SDR Rec. 709 so HDR (HLG / Dolby Vision) clips and SDR screen recordings match when mixed.
+        vc.instructions = instructions(edit, canvas: canvas, placed: placed, duration: comp.duration)
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+
         var mix: AVMutableAudioMix?
-        if let audioParams {
+        if !mixParams.isEmpty {
             mix = AVMutableAudioMix()
-            mix?.inputParameters = [audioParams]
+            mix?.inputParameters = mixParams
         }
-        return Composed(composition: comp, videoComposition: vc, audioMix: mix, videoTrack: video, placed: placed)
+        return Composed(composition: comp, videoComposition: vc, audioMix: mix, placed: placed)
     }
 
-    static func instruction(for clip: Clip, range: CMTimeRange, track: AVCompositionTrack, edit: EditSettings,
-                            canvas: Size2) -> AVMutableVideoCompositionInstruction {
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = range
-        instruction.backgroundColor = edit.background
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-        let t = Layout.transform(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
-        layer.setTransform(t.cg, at: range.start)
-        instruction.layerInstructions = [layer]
-        return instruction
+    /// Instructions covering the whole duration with no gaps: each clip on its own, then both clips during
+    /// a transition.
+    static func instructions(_ edit: EditSettings, canvas: Size2, placed: [PlacedClip], duration: CMTime) -> [VVInstruction] {
+        let texts: [TextRender] = edit.texts.compactMap { item in
+            TextRenderer.image(item, canvas: canvas).map { TextRender(item: item, image: CIImage(cgImage: $0)) }
+        }
+        let scene = RenderScene(canvas: canvas, background: edit.background, texts: texts)
+        let byID = Dictionary(edit.clips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        func render(_ p: PlacedClip) -> ClipRender? {
+            guard let c = byID[p.id] else { return nil }
+            return ClipRender(trackID: p.trackID, natural: c.natural2, preferred: c.preferred2,
+                              layout: c.effectiveLayout(canvas), kenBurns: c.kenBurns, start: p.start, length: p.length,
+                              filter: c.filter, filterAmount: c.filterAmount, adjust: c.adjust)
+        }
+
+        var out: [VVInstruction] = []
+        var cursor = CMTime.zero
+        func add(until wanted: CMTime, layers: [ClipRender], transition: (TransitionKind, Double, Double)?) {
+            let end = min(wanted, duration)
+            guard end > cursor else { return }
+            out.append(VVInstruction(timeRange: CMTimeRange(start: cursor, end: end), layers: layers,
+                                     transition: transition.map { (kind: $0.0, start: $0.1, duration: $0.2) }, scene: scene))
+            cursor = end
+        }
+        for (i, p) in placed.enumerated() {
+            guard let me = render(p) else { continue }
+            let soloEnd = p.start + p.length - p.overlapOut
+            add(until: cm(soloEnd), layers: [me], transition: nil)
+            if p.overlapOut > 0, i + 1 < placed.count, let next = render(placed[i + 1]) {
+                let kind = byID[p.id]?.transition.kind ?? .dissolve
+                add(until: cm(p.start + p.length), layers: [me, next], transition: (kind == .none ? .dissolve : kind, soloEnd, p.overlapOut))
+            }
+        }
+        // Stretch to the real end (rounding), or cover it with the last clip.
+        if let last = out.last, duration > last.timeRange.end {
+            out[out.count - 1] = VVInstruction(timeRange: CMTimeRange(start: last.timeRange.start, end: duration),
+                                               layers: last.layers, transition: last.transition, scene: scene)
+        }
+        return out
+    }
+
+    /// Fills a track with empty time up to `time`, so later inserts land in the right place.
+    static func pad(_ track: AVMutableCompositionTrack, to time: CMTime) {
+        let end = track.timeRange.end
+        if time > end { track.insertEmptyTimeRange(CMTimeRange(start: end, end: time)) }
     }
 
     /// Ten seconds of silent stereo audio, written once.

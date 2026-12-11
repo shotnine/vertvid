@@ -2,16 +2,18 @@
 
 A small, free, open-source video joiner and editor for iPhone. It was made for vertical iPhone screen recordings and phone videos.
 
-- **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle. Drag to scrub, pinch to zoom, tap a clip to select it, drag its yellow edges to trim.
-- **Split** a clip at the playhead, **duplicate**, **delete**, and **reorder** clips.
-- **Speed** (0.25× to 4×, sound keeps its pitch), **volume**, and **mute** for each clip.
-- **Turn off audio**: one switch removes all sound from the export.
-- **Choose the shape or exact size**: *Original* keeps the first clip's exact shape and size, so a 1179×2556 screen recording stays 1179×2556. Ratios are 9:16, 16:9, 1:1, 4:5, 3:4, 4:3 and 21:9. You can also type any exact pixel size, or pick one from the quick list, which includes the **App Store app preview sizes**: 886×1920, 1920×886, 1080×1920, 1920×1080, 1200×1600 and 1600×1200.
-- **App Store previews**: picking an App Store size switches to H.264 and 30 fps and adds a silent sound track if needed. Export shows a checklist that includes the 15–30 second length.
-- **Position each clip**: Auto picks the best fit and centres the clip. You can also choose Fit (bars, in a colour you choose) or Fill (crop). Drag and pinch the selected clip right in the preview; it snaps to the centre and to the edges. There's also a 3×3 snap pad, zoom and position sliders, rotate and flip.
-- **Undo and redo** for every change.
-- **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p or 4K, then save to Photos or share.
-- Add clips from Photos or Files.
+- **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle and lanes for text and audio. Drag to scrub, pinch to zoom, tap to select, drag yellow edges to trim, drag text and music bars to move them.
+- **Split**, duplicate, delete and reorder clips. **Speed** (0.25× to 4×, sound keeps its pitch), **volume** and **mute** for each clip.
+- **Transitions** at every cut: dissolve, fade through black or white, slide, push, wipe (four directions each), zoom and circle, with adjustable length. Sound crossfades too.
+- **Text like Instagram**: 14 fonts; any colour; box, translucent box, outline, shadow and neon glow styles; alignment and size. Drag, pinch and rotate it on the video (it snaps to the centre and upright), and animate it in and out with fade, pop, rise, drop, slide or zoom. Each text has its own timing on the timeline.
+- **Music and voiceover**: add songs from Files, use the soundtrack of any video, or record a voiceover at the playhead. Each has volume, fade in/out, loop and start offset. Turn the clips' original sound off and keep the music.
+- **Looks**: filters (Vivid, Warm, Cool, Mono, Noir, Fade, Chrome, Instant, Process, Tonal, Transfer, Sepia, Dramatic) with strength, plus brightness, contrast, saturation, warmth and vignette, and the **Ken Burns** zoom/pan effect.
+- **Shape and size**: *Original* keeps the first clip's exact shape and size, so a 1179×2556 screen recording stays 1179×2556. There are also ratios (9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9), any exact pixel size, and a quick list with the **App Store app preview sizes**: 886×1920, 1920×886, 1080×1920, 1920×1080, 1200×1600 and 1600×1200. App Store sizes switch to H.264 and 30 fps and add a sound track, and export shows a checklist that includes the 15–30 s length.
+- **Position each clip**: Auto picks the best fit and centres the clip. You can also choose Fit (bars in any colour) or Fill (crop), drag and pinch the clip on the preview with snapping, or use a 3×3 snap pad, zoom and position sliders, rotate and flip.
+- **Undo and redo** for every change. **Autosaved project**: close the app and pick up where you left off.
+- **Export** in HEVC or H.264 MP4, at the source size, 720p, 1080p, 1440p, 4K or an exact size, then save to Photos or share.
+
+A custom Core Image compositor draws every frame, so the preview matches the export exactly.
 
 Everything runs on the phone with AVFoundation. There are no accounts, ads or tracking, and nothing is uploaded.
 

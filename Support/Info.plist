@@ -7,13 +7,17 @@
 	<key>CFBundleName</key>
 	<string>VertVid</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>VertVid records voiceovers for your videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>VertVid saves your exported videos to Photos.</string>
+	<key>UIFileSharingEnabled</key>
+	<false/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

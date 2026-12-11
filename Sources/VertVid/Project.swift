@@ -1,20 +1,100 @@
 import AVFoundation
-import VertVidCore
 import SwiftUI
 import UIKit
+import VertVidCore
+
+// MARK: - Media storage
+
+enum Media {
+    /// Imported videos, music and voiceovers. Kept between launches so projects survive.
+    static let dir: URL = {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    static func url(_ fileName: String) -> URL { dir.appendingPathComponent(fileName) }
+
+    static let projectFile = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("project.json")
+
+    /// Copies a file into the media folder under a unique name and returns the new file name.
+    static func copyIn(_ source: URL, defaultExtension: String = "mov") throws -> String {
+        let ext = source.pathExtension.isEmpty ? defaultExtension : source.pathExtension
+        let name = "\(UUID().uuidString).\(ext)"
+        try FileManager.default.copyItem(at: source, to: url(name))
+        return name
+    }
+
+    /// Deletes media files no edit (current state or undo history) refers to.
+    static func removeUnused(keeping names: Set<String>) {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for f in files where !names.contains(f) {
+            try? FileManager.default.removeItem(at: url(f))
+        }
+    }
+}
+
+// MARK: - Colour
+
+struct RGBA: Equatable, Hashable, Codable {
+    var r: Double, g: Double, b: Double, a: Double = 1
+
+    static let white = RGBA(r: 1, g: 1, b: 1)
+    static let black = RGBA(r: 0, g: 0, b: 0)
+
+    init(r: Double, g: Double, b: Double, a: Double = 1) { self.r = r; self.g = g; self.b = b; self.a = a }
+    init(_ color: Color) { self.init(UIColor(color)) }
+    init(_ ui: UIColor) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        self.init(r: Double(r), g: Double(g), b: Double(b), a: Double(a))
+    }
+    init(hex: UInt32) {
+        self.init(r: Double((hex >> 16) & 0xFF) / 255, g: Double((hex >> 8) & 0xFF) / 255, b: Double(hex & 0xFF) / 255)
+    }
+
+    var ui: UIColor { UIColor(red: r, green: g, blue: b, alpha: a) }
+    var cg: CGColor { ui.cgColor }
+    var color: Color { Color(ui) }
+    /// Black or white, whichever reads better on this colour.
+    var contrasting: RGBA { (0.299 * r + 0.587 * g + 0.114 * b) > 0.6 ? .black : .white }
+}
+
+// MARK: - Clips
+
+enum FilterKind: String, Codable, CaseIterable {
+    case none, vivid, warm, cool, mono, noir, fade, chrome, instant, process, tonal, transfer, sepia, dramatic
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
+}
+
+struct Adjustments: Equatable, Codable {
+    var brightness = 0.0   // -0.5…0.5
+    var contrast = 1.0     // 0.5…1.5
+    var saturation = 1.0   // 0…2
+    var warmth = 0.0       // -1…1
+    var vignette = 0.0     // 0…2
+    var isDefault: Bool { self == Adjustments() }
+}
 
 /// One imported video and how it's used in the edit.
-struct Clip: Identifiable, Equatable {
-    let id = UUID()
-    let url: URL
-    let name: String
+struct Clip: Identifiable, Equatable, Codable {
+    var id = UUID()
+    var fileName: String
+    var name: String
     /// Length of the video track, in seconds.
-    let duration: Double
-    let naturalSize: CGSize
-    let preferredTransform: CGAffineTransform
-    let hasAudio: Bool
-    let frameRate: Float
-    var thumbnail: UIImage?
+    var duration: Double
+    var naturalSize: CGSize
+    var preferredTransform: CGAffineTransform
+    var hasAudio: Bool
+    var frameRate: Float
 
     var start: Double = 0
     var end: Double
@@ -24,36 +104,35 @@ struct Clip: Identifiable, Equatable {
     var speed: Double = 1
     /// Sound level, 0…1 (1 = as recorded; AVFoundation mixes cannot boost).
     var volume: Float = 1
+    var filter: FilterKind = .none
+    var filterAmount = 1.0
+    var adjust = Adjustments()
+    var kenBurns: KenBurns = .none
+    /// Transition into the next clip.
+    var transition = ClipTransition()
 
+    var url: URL { Media.url(fileName) }
     /// Length of the part of the source that's used.
     var trimmedDuration: Double { max(end - start, 0) }
-    /// Length on the timeline, after speed.
+    /// Length on its own, after speed (before transitions overlap it).
     var timelineDuration: Double { segment.length }
-    var segment: Segment { Segment(start: start, end: end, speed: speed) }
+    var segment: Segment { Segment(start: start, end: end, speed: speed, transitionOut: transition.length) }
     var isTrimmed: Bool { start > 0.05 || end < duration - 0.05 }
-
-    /// A copy with a new identity (for duplicating and splitting).
-    func cloned() -> Clip {
-        var c = Clip(url: url, name: name, duration: duration, naturalSize: naturalSize,
-                     preferredTransform: preferredTransform, hasAudio: hasAudio, frameRate: frameRate,
-                     thumbnail: thumbnail, end: end)
-        c.start = start; c.muted = muted; c.layout = layout; c.speed = speed; c.volume = volume
-        return c
-    }
     var natural2: Size2 { Size2(naturalSize.width, naturalSize.height) }
     var preferred2: Affine { Affine(preferredTransform) }
     /// Display size after the recorded orientation and the user's rotation.
     var displaySize: Size2 { Layout.displaySize(natural: natural2, preferred: preferred2, quarterTurns: layout.quarterTurns) }
 
-    static func == (l: Clip, r: Clip) -> Bool {
-        l.id == r.id && l.start == r.start && l.end == r.end && l.muted == r.muted && l.layout == r.layout
-            && l.speed == r.speed && l.volume == r.volume
-            && l.thumbnail === r.thumbnail
+    /// A copy with a new identity (for duplicating and splitting).
+    func cloned() -> Clip {
+        var c = self
+        c.id = UUID()
+        return c
     }
 
-    /// Reads a video file's properties and makes a thumbnail.
-    static func load(url: URL, name: String) async throws -> Clip {
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    /// Reads a video file in the media folder.
+    static func load(fileName: String, name: String) async throws -> Clip {
+        let asset = AVURLAsset(url: Media.url(fileName), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw ClipError.noVideo(name)
         }
@@ -61,65 +140,207 @@ struct Clip: Identifiable, Equatable {
         let audio = try await asset.loadTracks(withMediaType: .audio)
         let duration = range.duration.seconds
         guard duration.isFinite, duration > 0 else { throw ClipError.noVideo(name) }
-
-        let gen = AVAssetImageGenerator(asset: asset)
-        gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 240, height: 240)
-        let thumb = try? await gen.image(at: CMTime(seconds: min(0.5, duration / 2), preferredTimescale: 600)).image
-
-        return Clip(url: url, name: name, duration: duration, naturalSize: size, preferredTransform: transform,
-                    hasAudio: !audio.isEmpty, frameRate: fps, thumbnail: thumb.map { UIImage(cgImage: $0) }, end: duration)
+        return Clip(fileName: fileName, name: name, duration: duration, naturalSize: size, preferredTransform: transform,
+                    hasAudio: !audio.isEmpty, frameRate: fps, end: duration)
     }
 }
 
+// MARK: - Text
+
+enum TextFont: String, Codable, CaseIterable {
+    case classic, bold, heavy, rounded, serif, mono, condensed, typewriter, marker, chalk, script, futura, didot, noteworthy
+
+    var label: String {
+        switch self {
+        case .classic: return "Classic"
+        case .bold: return "Bold"
+        case .heavy: return "Strong"
+        case .rounded: return "Rounded"
+        case .serif: return "Serif"
+        case .mono: return "Mono"
+        case .condensed: return "Condensed"
+        case .typewriter: return "Typewriter"
+        case .marker: return "Marker"
+        case .chalk: return "Chalk"
+        case .script: return "Script"
+        case .futura: return "Modern"
+        case .didot: return "Elegant"
+        case .noteworthy: return "Note"
+        }
+    }
+
+    func font(size: CGFloat) -> UIFont {
+        func system(_ w: UIFont.Weight, _ design: UIFontDescriptor.SystemDesign = .default) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: w)
+            return base.fontDescriptor.withDesign(design).map { UIFont(descriptor: $0, size: size) } ?? base
+        }
+        func named(_ n: String, fallback: UIFont.Weight = .bold) -> UIFont {
+            UIFont(name: n, size: size) ?? UIFont.systemFont(ofSize: size, weight: fallback)
+        }
+        switch self {
+        case .classic: return system(.medium)
+        case .bold: return system(.bold)
+        case .heavy: return system(.black)
+        case .rounded: return system(.heavy, .rounded)
+        case .serif: return system(.semibold, .serif)
+        case .mono: return system(.semibold, .monospaced)
+        case .condensed: return named("AvenirNextCondensed-Heavy")
+        case .typewriter: return named("AmericanTypewriter-Semibold")
+        case .marker: return named("MarkerFelt-Wide")
+        case .chalk: return named("ChalkboardSE-Bold")
+        case .script: return named("SnellRoundhand-Black")
+        case .futura: return named("Futura-Bold")
+        case .didot: return named("Didot-Bold")
+        case .noteworthy: return named("Noteworthy-Bold")
+        }
+    }
+}
+
+enum TextBackground: String, Codable, CaseIterable {
+    case none, solid, soft
+    var label: String { ["none": "No box", "solid": "Box", "soft": "See-through box"][rawValue] ?? rawValue }
+}
+
+enum TextAlign: String, Codable, CaseIterable {
+    case left, center, right
+    var ns: NSTextAlignment { self == .left ? .left : self == .right ? .right : .center }
+    var icon: String { self == .left ? "text.alignleft" : self == .right ? "text.alignright" : "text.aligncenter" }
+}
+
+struct TextItem: Identifiable, Equatable, Codable {
+    var id = UUID()
+    var text = "Your text"
+    var font: TextFont = .bold
+    var color: RGBA = .white
+    var background: TextBackground = .none
+    /// Box colour (when there's a box).
+    var boxColor: RGBA = .black
+    var outline = false
+    var shadow = true
+    var glow = false
+    var align: TextAlign = .center
+    /// Font size in points on a 1080-pixel-wide (short side) canvas.
+    var size = 72.0
+    /// Centre, as fractions of the canvas.
+    var centerX = 0.5
+    var centerY = 0.5
+    var scale = 1.0
+    /// Radians, clockwise.
+    var rotation = 0.0
+    /// Timeline time and length in seconds.
+    var start = 0.0
+    var length = 3.0
+    var animIn: TextAnimation = .fade
+    var animOut: TextAnimation = .fade
+
+    var end: Double { start + length }
+
+    /// Everything that changes how the text looks (not where or when), for caching rendered images.
+    var styleKey: String {
+        "\(text)|\(font.rawValue)|\(color)|\(background.rawValue)|\(boxColor)|\(outline)|\(shadow)|\(glow)|\(align.rawValue)|\(size)"
+    }
+}
+
+// MARK: - Audio
+
+enum AudioKind: String, Codable {
+    case music, voice, extracted
+    var icon: String { self == .voice ? "mic.fill" : "music.note" }
+}
+
+struct AudioItem: Identifiable, Equatable, Codable {
+    var id = UUID()
+    var fileName: String
+    var name: String
+    var kind: AudioKind = .music
+    /// Length of the audio file.
+    var sourceDuration: Double
+    /// Where in the file to begin.
+    var sourceStart = 0.0
+    /// Timeline position and length.
+    var start = 0.0
+    var length: Double
+    var volume: Float = 1
+    var fadeIn = 0.0
+    var fadeOut = 0.0
+    /// Repeat the song to fill the length.
+    var loop = false
+
+    var url: URL { Media.url(fileName) }
+    var end: Double { start + length }
+    /// Longest it can be without looping.
+    var maxLength: Double { loop ? .infinity : max(sourceDuration - sourceStart, 0.1) }
+
+    func cloned() -> AudioItem { var c = self; c.id = UUID(); return c }
+
+    static func load(fileName: String, name: String, kind: AudioKind) async throws -> AudioItem {
+        let asset = AVURLAsset(url: Media.url(fileName))
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw ClipError.noAudio(name)
+        }
+        let d = try await track.load(.timeRange).duration.seconds
+        guard d.isFinite, d > 0 else { throw ClipError.noAudio(name) }
+        return AudioItem(fileName: fileName, name: name, kind: kind, sourceDuration: d, length: d)
+    }
+}
+
+// MARK: - Errors and settings
+
 enum ClipError: LocalizedError {
     case noVideo(String)
+    case noAudio(String)
     case noClips
     case exportFailed(String)
     var errorDescription: String? {
         switch self {
         case let .noVideo(n): return "\(n) has no video track the app can read."
+        case let .noAudio(n): return "\(n) has no sound the app can read."
         case .noClips: return "Add some clips first."
         case let .exportFailed(m): return "Export failed: \(m)"
         }
     }
 }
 
-enum Codec: String, CaseIterable, Identifiable {
+enum Codec: String, CaseIterable, Identifiable, Codable {
     case hevc, h264
     var id: String { rawValue }
     var label: String { self == .hevc ? "HEVC (smaller)" : "H.264 (plays anywhere)" }
 }
 
-enum FrameRateChoice: Int, CaseIterable, Identifiable {
+enum FrameRateChoice: Int, CaseIterable, Identifiable, Codable {
     case auto = 0, fps24 = 24, fps30 = 30, fps60 = 60
     var id: Int { rawValue }
     var label: String { self == .auto ? "Auto" : "\(rawValue) fps" }
 }
 
 /// Everything that decides what the output looks like.
-struct EditSettings: Equatable {
+struct EditSettings: Equatable, Codable {
     var clips: [Clip] = []
+    var texts: [TextItem] = []
+    var audio: [AudioItem] = []
     var aspect: AspectChoice = .original
+    /// Turns off the clips' own sound (music and voiceover still play).
     var removeAudio = false
     /// Add a silent sound track when the video would otherwise have none (App Store previews need one).
     var silentAudio = false
-    var background: CGColor = UIColor.black.cgColor
+    var background: RGBA = .black
 
-    static func == (l: EditSettings, r: EditSettings) -> Bool {
-        l.clips == r.clips && l.aspect == r.aspect && l.removeAudio == r.removeAudio && l.silentAudio == r.silentAudio && l.background == r.background
-    }
-
-    /// The same edit with framing and bar colour stripped: when only those change, the preview
-    /// re-frames in place instead of rebuilding.
+    /// The same edit with everything that the compositor can change in place stripped out (framing, looks, text,
+    /// bar colour). When only those change, the preview re-renders instead of rebuilding the timeline.
     var structural: EditSettings {
         var e = self
         for i in e.clips.indices {
-            let turns = e.clips[i].layout.quarterTurns
+            let c = e.clips[i]
             e.clips[i].layout = ClipLayout()
-            e.clips[i].layout.quarterTurns = turns
+            e.clips[i].layout.quarterTurns = c.layout.quarterTurns
+            e.clips[i].filter = .none
+            e.clips[i].filterAmount = 1
+            e.clips[i].adjust = Adjustments()
+            e.clips[i].kenBurns = .none
+            e.clips[i].transition.kind = c.transition.kind == .none ? .none : .dissolve
         }
-        e.background = UIColor.black.cgColor
+        e.texts = []
+        e.background = .black
         return e
     }
 
@@ -130,9 +351,9 @@ struct EditSettings: Equatable {
         Canvas.size(aspect: aspect, reference: reference, resolution: resolution)
     }
 
-    var totalDuration: Double { TimelineMath.total(segments) }
     var segments: [Segment] { clips.map(\.segment) }
-    var clipStarts: [Double] { TimelineMath.starts(segments) }
+    var placements: [Placement] { TimelineMath.placements(segments) }
+    var totalDuration: Double { TimelineMath.total(segments) }
 
     /// Highest clip frame rate, rounded to a standard rate (screen recordings are often variable, up to 60).
     var autoFrameRate: Int32 {
@@ -141,56 +362,98 @@ struct EditSettings: Equatable {
         if top > 0, top < 26 { return 24 }
         return 30
     }
+
+    var mediaNames: Set<String> { Set(clips.map(\.fileName) + audio.map(\.fileName)) }
 }
+
+enum Selection: Equatable {
+    case clip(UUID)
+    case text(UUID)
+    case audio(UUID)
+}
+
+// MARK: - Project
 
 @MainActor
 final class Project: ObservableObject {
     @Published var edit = EditSettings() {
-        didSet { if !restoring { scheduleCommit() } }
+        didSet {
+            guard !restoring else { return }
+            scheduleCommit()
+            scheduleSave()
+        }
     }
     @Published var resolution: Resolution = .source
     @Published var codec: Codec = .hevc
     @Published var frameRate: FrameRateChoice = .auto
     @Published var importing = 0
     @Published var error: String?
-    @Published var selection: UUID?
+    @Published var selection: Selection?
 
-    var backgroundColor: Color {
-        get { Color(cgColor: edit.background) }
-        set { edit.background = UIColor(newValue).cgColor }
+    init() {
+        if let data = try? Data(contentsOf: Media.projectFile),
+           let saved = try? JSONDecoder().decode(EditSettings.self, from: data) {
+            // Drop anything whose file has gone missing.
+            var e = saved
+            e.clips.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+            e.audio.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+            restoring = true
+            edit = e
+            committed = e
+            restoring = false
+            Media.removeUnused(keeping: e.mediaNames)
+        } else if !FileManager.default.fileExists(atPath: Media.projectFile.path) {
+            Media.removeUnused(keeping: [])
+        }
     }
 
-    var selectedIndex: Int? { selection.flatMap { id in edit.clips.firstIndex { $0.id == id } } }
+    var backgroundColor: Color {
+        get { edit.background.color }
+        set { edit.background = RGBA(newValue) }
+    }
 
-    nonisolated static let importDir: URL = {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Imports", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    var selectedClipIndex: Int? {
+        if case let .clip(id) = selection { return edit.clips.firstIndex { $0.id == id } }
+        return nil
+    }
+    var selectedTextIndex: Int? {
+        if case let .text(id) = selection { return edit.texts.firstIndex { $0.id == id } }
+        return nil
+    }
+    var selectedAudioIndex: Int? {
+        if case let .audio(id) = selection { return edit.audio.firstIndex { $0.id == id } }
+        return nil
+    }
 
-    /// Adds already-copied files after the selected clip (or at the end), keeping their order.
-    func add(urls: [(URL, String)]) async {
-        importing += urls.count
+    // MARK: Clips
+
+    /// Adds files already in the media folder after the selected clip (or at the end), keeping their order.
+    func add(files: [(String, String)]) async {
+        importing += files.count
         var loaded: [Clip] = []
-        for (url, name) in urls {
-            do { loaded.append(try await Clip.load(url: url, name: name)) }
+        for (file, name) in files {
+            do { loaded.append(try await Clip.load(fileName: file, name: name)) }
             catch { self.error = error.localizedDescription }
             importing -= 1
         }
-        let at = selectedIndex.map { $0 + 1 } ?? edit.clips.count
+        let at = selectedClipIndex.map { $0 + 1 } ?? edit.clips.count
         edit.clips.insert(contentsOf: loaded, at: at)
     }
 
     func remove(_ clip: Clip) {
-        edit.clips.removeAll { $0.id == clip.id }
-        if selection == clip.id { selection = nil }
+        if let i = edit.clips.firstIndex(where: { $0.id == clip.id }) {
+            edit.clips.remove(at: i)
+            // The clip before it keeps no transition into nothing.
+            if i == edit.clips.count, i > 0 { edit.clips[i - 1].transition = ClipTransition() }
+        }
+        if selection == .clip(clip.id) { selection = nil }
     }
 
     func duplicate(_ clip: Clip) {
         guard let i = edit.clips.firstIndex(where: { $0.id == clip.id }) else { return }
         let copy = clip.cloned()
         edit.clips.insert(copy, at: i + 1)
-        selection = copy.id
+        selection = .clip(copy.id)
     }
 
     /// Cuts the clip under the playhead in two. Returns false if the playhead is too close to a cut.
@@ -201,14 +464,20 @@ final class Project: ObservableObject {
         var right = edit.clips[i].cloned()
         right.start = cut
         edit.clips[i].end = cut
+        // The left half now cuts straight to the right half; the right half keeps the old outgoing transition.
+        edit.clips[i].transition = ClipTransition()
         edit.clips.insert(right, at: i + 1)
-        selection = right.id
+        selection = .clip(right.id)
         return true
     }
 
-    func clear() {
-        edit.clips = []
-        selection = nil
+    func setTransition(after index: Int, _ t: ClipTransition) {
+        guard edit.clips.indices.contains(index), index < edit.clips.count - 1 else { return }
+        edit.clips[index].transition = t
+    }
+
+    func setTransitionForAll(_ t: ClipTransition) {
+        for i in edit.clips.indices.dropLast() { edit.clips[i].transition = t }
     }
 
     /// Picks a shape; App Store preview sizes also switch export to what App Store Connect accepts.
@@ -236,9 +505,98 @@ final class Project: ObservableObject {
         }
     }
 
+    // MARK: Text
+
+    @discardableResult
+    func addText(at time: Double) -> TextItem {
+        var t = TextItem()
+        let total = max(edit.totalDuration, 0.5)
+        t.start = min(max(time, 0), max(total - 0.5, 0))
+        t.length = min(3, total - t.start)
+        edit.texts.append(t)
+        selection = .text(t.id)
+        return t
+    }
+
+    func removeText(_ id: UUID) {
+        edit.texts.removeAll { $0.id == id }
+        if selection == .text(id) { selection = nil }
+    }
+
+    func duplicateText(_ item: TextItem) {
+        var c = item
+        c.id = UUID()
+        c.centerY = min(c.centerY + 0.08, 0.95)
+        edit.texts.append(c)
+        selection = .text(c.id)
+    }
+
+    // MARK: Audio
+
+    func addAudio(fileName: String, name: String, kind: AudioKind, at time: Double = 0) async {
+        importing += 1
+        defer { importing -= 1 }
+        do {
+            var item = try await AudioItem.load(fileName: fileName, name: name, kind: kind)
+            let total = edit.totalDuration
+            item.start = min(max(time, 0), max(total - 0.1, 0))
+            if kind == .music || kind == .extracted {
+                // Music runs to the end of the video, looping if it's short.
+                item.loop = item.sourceDuration < total - item.start
+                item.length = max(total - item.start, 0.1)
+                item.fadeOut = min(1.5, item.length / 4)
+            } else {
+                item.length = min(item.sourceDuration, max(total - item.start, 0.1))
+            }
+            edit.audio.append(item)
+            selection = .audio(item.id)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func removeAudioItem(_ id: UUID) {
+        edit.audio.removeAll { $0.id == id }
+        if selection == .audio(id) { selection = nil }
+    }
+
+    // MARK: Project
+
+    func newProject() {
+        commitNow()
+        restoring = true
+        edit = EditSettings()
+        committed = edit
+        restoring = false
+        undoStack = []
+        redoStack = []
+        selection = nil
+        refreshFlags()
+        saveNow()
+        Media.removeUnused(keeping: [])
+    }
+
+    private var saveTask: Task<Void, Never>?
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        saveTask?.cancel()
+        if let data = try? JSONEncoder().encode(edit) {
+            try? data.write(to: Media.projectFile, options: .atomic)
+        }
+    }
+
     // MARK: Undo
     // Every change to `edit` becomes an undo step once it settles (or when a drag ends), so slider drags
-    // and handle drags undo in one go. Imported files stay in tmp until next launch so undo can bring clips back.
+    // and handle drags undo in one go.
 
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -290,7 +648,13 @@ final class Project: ObservableObject {
         edit = s
         committed = s
         restoring = false
-        if let sel = selection, !s.clips.contains(where: { $0.id == sel }) { selection = nil }
+        scheduleSave()
+        switch selection {
+        case let .clip(id)? where !s.clips.contains { $0.id == id }: selection = nil
+        case let .text(id)? where !s.texts.contains { $0.id == id }: selection = nil
+        case let .audio(id)? where !s.audio.contains { $0.id == id }: selection = nil
+        default: break
+        }
         refreshFlags()
     }
 
