@@ -82,11 +82,24 @@ struct CaptionSettings: Codable, Equatable {
     var size = 58.0
     var maxWords = 5
     var language = Locale.current.identifier
+    /// Optional second language, for videos that switch (e.g. songs in French and English).
+    var secondLanguage: String?
+
+    var locales: [Locale] {
+        [language, secondLanguage].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .map(Locale.init(identifier:))
+    }
 }
 
 // MARK: - Speech to captions
 
-struct SpokenWord { let text: String; let start: Double; let end: Double }
+struct SpokenWord {
+    let text: String
+    let start: Double
+    let end: Double
+    /// How sure the recognizer is (0…1); used to choose between languages.
+    var confidence: Double = 1
+}
 
 enum CaptionError: LocalizedError {
     case notAllowed, unavailable, noSound, noSpeech, modelDownload
@@ -110,7 +123,7 @@ enum Captioner {
     /// Status text while working ("Listening…", "Downloading the speech model…").
     typealias Progress = @MainActor (Double, String) -> Void
 
-    static func transcribe(_ edit: EditSettings, locale: Locale, progress: @escaping Progress) async throws -> [SpokenWord] {
+    static func transcribe(_ edit: EditSettings, locales: [Locale], progress: @escaping Progress) async throws -> [SpokenWord] {
         // Speech only: leave out music.
         var e = edit
         e.audio.removeAll { $0.kind == .music }
@@ -124,19 +137,84 @@ enum Captioner {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        var words: [SpokenWord] = []
-        if #available(iOS 26, *), let modern = await ModernCaptioner.locale(for: locale) {
+        // One transcript per language.
+        var heard: [[SpokenWord]] = []
+        if #available(iOS 26, *), let modern = await ModernCaptioner.locales(for: locales) {
             // Apple's newer on-device speech model: far better with accents, noise and fast speech,
-            // and it hears the whole video at once (no cuts mid-sentence).
+            // and it hears the whole video at once (no cuts mid-sentence). All languages in one pass.
             await progress(0, "Preparing the sound…")
             let url = dir.appendingPathComponent("all.m4a")
             try await exportAudio(composed, from: 0, to: total, url: url)
-            words = try await ModernCaptioner.transcribe(url, locale: modern, total: total, progress: progress)
+            heard = try await ModernCaptioner.transcribe(url, locales: modern, total: total, progress: progress)
         } else {
-            words = try await legacyTranscribe(composed, total: total, locale: locale, dir: dir, progress: progress)
+            for (i, locale) in locales.enumerated() {
+                let share = 1 / Double(locales.count)
+                heard.append(try await legacyTranscribe(composed, total: total, locale: locale, dir: dir) { p, text in
+                    progress((Double(i) + p) * share, text)
+                })
+            }
         }
+        let words = heard.count == 1 ? heard[0] : merge(heard)
         guard !words.isEmpty else { throw CaptionError.noSpeech }
         return words
+    }
+
+    // MARK: Choosing the language phrase by phrase
+
+    /// A new phrase starts after a pause this long (in any of the transcripts).
+    static let phraseGap = 0.45
+    /// Phrases longer than this are split at their longest pause, so a switch mid-verse is caught.
+    static let maxPhrase = 7.0
+
+    /// Picks, for each phrase, the transcript the recognizer was surest of. A model hearing the
+    /// other language gives low confidence (or nothing), so the right one wins.
+    static func merge(_ heard: [[SpokenWord]]) -> [SpokenWord] {
+        let all = heard.flatMap { $0 }.sorted { $0.start < $1.start }
+        guard !all.isEmpty else { return [] }
+        // Phrases: stretches where some transcript has a word, split at pauses.
+        var phrases: [(start: Double, end: Double)] = []
+        var cur = (start: all[0].start, end: all[0].end)
+        for w in all.dropFirst() {
+            if w.start - cur.end > phraseGap { phrases.append(cur); cur = (w.start, w.end) }
+            else { cur.end = max(cur.end, w.end) }
+        }
+        phrases.append(cur)
+        phrases = phrases.flatMap { split($0, words: all) }
+
+        func mid(_ w: SpokenWord) -> Double { (w.start + w.end) / 2 }
+        var out: [SpokenWord] = []
+        for p in phrases {
+            var best: [SpokenWord] = []
+            var bestScore = -1.0
+            for words in heard {
+                let inside = words.filter { mid($0) >= p.start && mid($0) <= p.end }
+                guard !inside.isEmpty else { continue }
+                // Mean confidence, weighted by how long each word lasts.
+                let dur = inside.map { max($0.end - $0.start, 0.05) }
+                let score = zip(inside, dur).map { $0.confidence * $1 }.reduce(0, +) / dur.reduce(0, +)
+                if score > bestScore { bestScore = score; best = inside }
+            }
+            out += best
+        }
+        return out
+    }
+
+    /// Splits a long phrase at its longest pause until each piece is short enough.
+    private static func split(_ p: (start: Double, end: Double), words: [SpokenWord]) -> [(start: Double, end: Double)] {
+        guard p.end - p.start > maxPhrase else { return [p] }
+        let inside = words.filter { $0.start >= p.start && $0.end <= p.end }.sorted { $0.start < $1.start }
+        var cut: Double?
+        var widest = -Double.infinity
+        var reach = inside.first?.end ?? p.start
+        for w in inside.dropFirst() {
+            let gap = w.start - reach
+            let at = (reach + w.start) / 2
+            // Only cut away from the ends, so both halves have something in them.
+            if gap > widest, at - p.start > 1, p.end - at > 1 { widest = gap; cut = at }
+            reach = max(reach, w.end)
+        }
+        guard let c = cut else { return [p] }
+        return split((p.start, c), words: words) + split((c, p.end), words: words)
     }
 
     /// iOS 17–25 (or a language the newer model lacks): SFSpeechRecognizer on overlapping pieces.
@@ -160,7 +238,7 @@ enum Captioner {
             let url = dir.appendingPathComponent("part\(n).m4a")
             try await exportAudio(composed, from: start, to: to, url: url)
             words += try await recognize(url, recognizer: recognizer)
-                .map { SpokenWord(text: $0.text, start: $0.start + start, end: $0.end + start) }
+                .map { SpokenWord(text: $0.text, start: $0.start + start, end: $0.end + start, confidence: $0.confidence) }
                 .filter { $0.start >= keepFrom && $0.start < keepTo }
             n += 1
             from = to
@@ -195,7 +273,8 @@ enum Captioner {
                 if let result, result.isFinal {
                     done = true
                     c.resume(returning: result.bestTranscription.segments.map {
-                        SpokenWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration)
+                        SpokenWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration,
+                                   confidence: Double($0.confidence))
                     })
                 } else if let error {
                     done = true
@@ -239,32 +318,44 @@ enum Captioner {
 @available(iOS 26, *)
 enum ModernCaptioner {
     /// The newer model's version of this language, or nil if it doesn't have it (or the phone can't run it).
-    static func locale(for locale: Locale) async -> Locale? {
+    /// The newer model's versions of these languages, or nil unless it has all of them.
+    static func locales(for locales: [Locale]) async -> [Locale]? {
         guard SpeechTranscriber.isAvailable else { return nil }
-        return await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        var out: [Locale] = []
+        for l in locales {
+            guard let m = await SpeechTranscriber.supportedLocale(equivalentTo: l) else { return nil }
+            out.append(m)
+        }
+        return out
     }
 
-    static func transcribe(_ url: URL, locale: Locale, total: Double, progress: @escaping Captioner.Progress) async throws -> [SpokenWord] {
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
-                                            attributeOptions: [.audioTimeRange])
-        // The model for a language is downloaded once, then works offline.
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+    /// One transcript per language. All languages listen to the same pass over the sound.
+    static func transcribe(_ url: URL, locales: [Locale], total: Double, progress: @escaping Captioner.Progress) async throws -> [[SpokenWord]] {
+        let transcribers = locales.map {
+            SpeechTranscriber(locale: $0, transcriptionOptions: [], reportingOptions: [],
+                              attributeOptions: [.audioTimeRange, .transcriptionConfidence])
+        }
+        // Each language's model is downloaded once, then works offline.
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: transcribers) {
             await progress(0, "Downloading the speech model…")
             do { try await request.downloadAndInstall() } catch { throw CaptionError.modelDownload }
         }
         try Task.checkCancellation()
         await progress(0, "Listening…")
 
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let analyzer = SpeechAnalyzer(modules: transcribers)
         let file = try AVAudioFile(forReading: url)
-        let collect = Task { () throws -> [SpokenWord] in
-            var words: [SpokenWord] = []
-            for try await result in transcriber.results {
-                words += Self.words(in: result.text)
-                let done = result.range.end.seconds
-                if done.isFinite, total > 0 { await progress(min(done / total, 1), "Listening…") }
+        let collectors = transcribers.enumerated().map { i, transcriber in
+            Task { () throws -> [SpokenWord] in
+                var words: [SpokenWord] = []
+                for try await result in transcriber.results {
+                    words += Self.words(in: result.text)
+                    let done = result.range.end.seconds
+                    // The first language reports progress for all of them.
+                    if i == 0, done.isFinite, total > 0 { await progress(min(done / total, 1), "Listening…") }
+                }
+                return words
             }
-            return words
         }
         do {
             if let last = try await analyzer.analyzeSequence(from: file) {
@@ -273,14 +364,16 @@ enum ModernCaptioner {
                 await analyzer.cancelAndFinishNow()
             }
         } catch {
-            collect.cancel()
+            collectors.forEach { $0.cancel() }
             await analyzer.cancelAndFinishNow()
             throw error
         }
         return try await withTaskCancellationHandler {
-            try await collect.value
+            var all: [[SpokenWord]] = []
+            for c in collectors { all.append(try await c.value) }
+            return all
         } onCancel: {
-            collect.cancel()
+            collectors.forEach { $0.cancel() }
         }
     }
 
@@ -296,14 +389,17 @@ enum ModernCaptioner {
                 if !out.isEmpty {
                     let last = out.removeLast()
                     let glue = piece.first?.isWhitespace == true ? " " : ""
-                    out.append(SpokenWord(text: last.text + glue + parts.joined(separator: " "), start: last.start, end: last.end))
+                    out.append(SpokenWord(text: last.text + glue + parts.joined(separator: " "), start: last.start, end: last.end,
+                                          confidence: last.confidence))
                 }
                 continue
             }
             let start = r.start.seconds, end = max(r.end.seconds, start)
             let step = (end - start) / Double(parts.count)
+            let confidence = run.transcriptionConfidence ?? 1
             for (i, p) in parts.enumerated() {
-                out.append(SpokenWord(text: p, start: start + step * Double(i), end: start + step * Double(i + 1)))
+                out.append(SpokenWord(text: p, start: start + step * Double(i), end: start + step * Double(i + 1),
+                                      confidence: confidence))
             }
         }
         return out
@@ -413,6 +509,12 @@ struct CaptionsSheet: View {
                             Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(id)
                         }
                     }
+                    Picker("Second language", selection: $settings.secondLanguage) {
+                        Text("None").tag(String?.none)
+                        ForEach(Self.languages.filter { $0 != settings.language }, id: \.self) { id in
+                            Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(Optional(id))
+                        }
+                    }
                 }
                 .disabled(progress != nil)
 
@@ -436,7 +538,7 @@ struct CaptionsSheet: View {
                     }
                     if let error { Text(error).foregroundStyle(.red).font(.footnote) }
                 } footer: {
-                    Text("Captions are made from the speech in your clips and voiceovers (music is left out). Each caption is a normal text item: tap it on the timeline to fix a word or move it.")
+                    Text("Captions are made from the speech in your clips and voiceovers (music is left out). Each caption is a normal text item: tap it on the timeline to fix a word or move it. With a second language, every phrase is heard in both and gets the one the phone is surest of, so a song can switch between, say, French and English. Singing is harder to recognize than speech, so check the words.")
                 }
             }
             .navigationTitle("Auto Captions")
@@ -447,6 +549,7 @@ struct CaptionsSheet: View {
             .interactiveDismissDisabled(progress != nil)
             .onAppear {
                 if let s = try? JSONDecoder().decode(CaptionSettings.self, from: stored) { settings = s }
+                if let second = settings.secondLanguage, !Self.languages.contains(second) { settings.secondLanguage = nil }
                 if !Self.languages.contains(settings.language) {
                     settings.language = Self.languages.first { $0.hasPrefix(Locale.current.language.languageCode?.identifier ?? "en") }
                         ?? Self.languages.first ?? "en-US"
@@ -487,7 +590,7 @@ struct CaptionsSheet: View {
         task = Task { @MainActor in
             defer { progress = nil }
             do {
-                let words = try await Captioner.transcribe(edit, locale: Locale(identifier: settings.language)) { p, text in
+                let words = try await Captioner.transcribe(edit, locales: settings.locales) { p, text in
                     progress = p
                     progressText = text
                 }
