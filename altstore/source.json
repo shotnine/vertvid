@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.4",
+          "buildVersion": "12",
+          "date": "2026-12-11",
+          "localizedDescription": "**Captions from your lyrics, caption defaults, twist to rotate**\n\n- **Lyrics or script** in Auto Captions: paste the lyrics and the captions use your exact words, timed to when they're sung, with a new caption at each line. Misheard words still line up (accents and punctuation don't matter), missed words get timing from their neighbours, and lines that aren't in the video are left out. The phone also listens for these words. The lyrics are kept with the project.\n- **Settings** (gear on the home screen): set the default caption languages (including a second one, for songs in French and English), style, position, size and words per caption.\n- New default caption style **Minimal** and language **English (US)**. **Save as Default** in Auto Captions keeps the current choices.\n- **Twist to rotate**: with a clip selected, twist two fingers on the preview to turn it a quarter turn at a time. Turning the first clip (with Original shape) turns the whole video, e.g. a horizontal clip into a vertical video.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.4/VertVid-1.6.4.ipa",
+          "size": 5113877,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.3",
           "buildVersion": "11",
           "date": "2026-12-11",
@@ -131,6 +140,16 @@
   ],
   "news": [
     {
+      "title": "Vertical Video Editor 1.6.4",
+      "identifier": "release-1.6.4",
+      "caption": "Captions from your lyrics, caption defaults, twist to rotate**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.4"
+    },
+    {
       "title": "Vertical Video Editor 1.6.3",
       "identifier": "release-1.6.3",
       "caption": "Better auto captions**",
@@ -219,16 +238,6 @@
       "appID": "com.shotnine.vertvid",
       "notify": true,
       "url": "https://github.com/shotnine/vertvid/releases/tag/v1.1.0"
-    },
-    {
-      "title": "Vertical Video Editor 1.0.1",
-      "identifier": "release-1.0.1",
-      "caption": "The app is now called VertVid on the home screen and in Settings (it was cut off as \"Vertical Vide…\").",
-      "date": "2026-12-11",
-      "tintColor": "#E8475A",
-      "appID": "com.shotnine.vertvid",
-      "notify": true,
-      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.0.1"
     }
   ]
 }
