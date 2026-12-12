@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.7.1",
+          "buildVersion": "15",
+          "date": "2026-12-11",
+          "localizedDescription": "- **Sing**: film yourself singing while a song plays. Use a song from Files, a bought or synced song from your Music library, the sound of a video, or a song playing in another app. Set the start point, show the lyrics by the camera, then adjust voice, song and timing after the take.\n- Takes open in the editor and are captioned in English and French (or any two languages you choose).\n- **Translated captions** (iOS 18 and later): an optional second line in another language, translated on the phone. Translate existing captions without listening again, so your fixes are kept.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.7.1/VertVid-1.7.1.ipa",
+          "size": 6179154,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.5",
           "buildVersion": "13",
           "date": "2026-12-11",
@@ -149,6 +158,16 @@
   ],
   "news": [
     {
+      "title": "Vertical Video Editor 1.7.1",
+      "identifier": "release-1.7.1",
+      "caption": "Sing**: film yourself singing while a song plays. Use a song from Files, a bought or synced song from your Music library",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.7.1"
+    },
+    {
       "title": "Vertical Video Editor 1.6.5",
       "identifier": "release-1.6.5",
       "caption": "Text Like Last**",
@@ -237,16 +256,6 @@
       "appID": "com.shotnine.vertvid",
       "notify": true,
       "url": "https://github.com/shotnine/vertvid/releases/tag/v1.3.0"
-    },
-    {
-      "title": "Vertical Video Editor 1.2.0",
-      "identifier": "release-1.2.0",
-      "caption": "Exact sizes, App Store previews and easy positioning**",
-      "date": "2026-12-11",
-      "tintColor": "#E8475A",
-      "appID": "com.shotnine.vertvid",
-      "notify": true,
-      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.2.0"
     }
   ]
 }
