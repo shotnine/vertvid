@@ -146,6 +146,7 @@ struct HomeView: View {
     @State private var renaming: ProjectSummary?
     @State private var newName = ""
     @State private var deleting: ProjectSummary?
+    @State private var showSettings = false
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
@@ -200,6 +201,13 @@ struct HomeView: View {
                 .padding()
             }
             .navigationTitle("Vertical Video Editor")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
+                }
+            }
+            .sheet(isPresented: $showSettings) { SettingsSheet() }
             .onAppear { store.reload() }
             .alert("Rename project", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)

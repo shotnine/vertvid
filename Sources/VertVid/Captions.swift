@@ -78,16 +78,105 @@ enum CaptionStyle: String, CaseIterable, Identifiable, Codable {
 
 struct CaptionSettings: Codable, Equatable {
     var position: CaptionPosition = .lowerThird
-    var style: CaptionStyle = .classic
+    var style: CaptionStyle = .minimal
     var size = 58.0
     var maxWords = 5
-    var language = Locale.current.identifier
+    var language = "en-US"
     /// Optional second language, for videos that switch (e.g. songs in French and English).
     var secondLanguage: String?
 
     var locales: [Locale] {
         [language, secondLanguage].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             .map(Locale.init(identifier:))
+    }
+
+    /// Languages the phone can caption, sorted by name.
+    static let languages: [String] = {
+        SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted {
+            (Locale.current.localizedString(forIdentifier: $0) ?? $0) < (Locale.current.localizedString(forIdentifier: $1) ?? $1)
+        }
+    }()
+
+    /// The phone's spelling of a language ("en-US" or "en_US"), or the closest it has.
+    static func supported(_ id: String) -> String? {
+        let alt = id.contains("-") ? id.replacingOccurrences(of: "-", with: "_") : id.replacingOccurrences(of: "_", with: "-")
+        if languages.contains(id) { return id }
+        if languages.contains(alt) { return alt }
+        let lang = String(id.prefix { $0 != "-" && $0 != "_" })
+        return languages.first { $0.hasPrefix(lang + "-") || $0.hasPrefix(lang + "_") }
+    }
+
+    // MARK: Defaults (Settings → Captions)
+
+    private static let key = "captionDefaults"
+
+    /// What a new set of captions starts with: set in Settings, or with Save as Default.
+    static var defaults: CaptionSettings {
+        get {
+            var s = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(CaptionSettings.self, from: $0) }
+                ?? CaptionSettings()
+            s.language = supported(s.language) ?? supported("en-US") ?? languages.first ?? "en-US"
+            s.secondLanguage = s.secondLanguage.flatMap(supported).flatMap { $0 == s.language ? nil : $0 }
+            return s
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+}
+
+/// Position, style, size, words and languages: shared by the captions sheet and Settings.
+struct CaptionOptionSections: View {
+    @Binding var settings: CaptionSettings
+
+    var body: some View {
+        Section("Position") {
+            HStack(spacing: 8) {
+                ForEach(CaptionPosition.allCases) { p in
+                    Button { settings.position = p } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: p.icon).font(.title3)
+                            Text(p.label).font(.caption2)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(settings.position == p ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .foregroundStyle(settings.position == p ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        Section("Style") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CaptionStyle.allCases) { s in
+                        Button { settings.style = s } label: {
+                            Text(s.label).font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(settings.style == s ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+                                .foregroundStyle(settings.style == s ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack {
+                Text("Size")
+                Slider(value: $settings.size, in: 30...110)
+            }
+            Stepper("Up to \(settings.maxWords) words at a time", value: $settings.maxWords, in: 1...12)
+            Picker("Language", selection: $settings.language) {
+                ForEach(CaptionSettings.languages, id: \.self) { id in
+                    Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(id)
+                }
+            }
+            Picker("Second language", selection: $settings.secondLanguage) {
+                Text("None").tag(String?.none)
+                ForEach(CaptionSettings.languages.filter { $0 != settings.language }, id: \.self) { id in
+                    Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(Optional(id))
+                }
+            }
+        }
+
     }
 }
 
@@ -448,18 +537,13 @@ extension Project {
 struct CaptionsSheet: View {
     @ObservedObject var project: Project
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("captionSettings") private var stored = Data()
-    @State private var settings = CaptionSettings()
+    @State private var settings = CaptionSettings.defaults
+    @State private var savedDefault = false
     @State private var progress: Double?
     @State private var progressText = "Listening…"
     @State private var error: String?
     @State private var task: Task<Void, Never>?
 
-    private static let languages: [String] = {
-        SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted {
-            (Locale.current.localizedString(forIdentifier: $0) ?? $0) < (Locale.current.localizedString(forIdentifier: $1) ?? $1)
-        }
-    }()
 
     var body: some View {
         NavigationStack {
@@ -468,54 +552,7 @@ struct CaptionsSheet: View {
                     stylePreview
                         .listRowInsets(EdgeInsets())
                 }
-                Section("Position") {
-                    HStack(spacing: 8) {
-                        ForEach(CaptionPosition.allCases) { p in
-                            Button { settings.position = p } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: p.icon).font(.title3)
-                                    Text(p.label).font(.caption2)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(settings.position == p ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill),
-                                            in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundStyle(settings.position == p ? Color.accentColor : Color.primary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                Section("Style") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(CaptionStyle.allCases) { s in
-                                Button { settings.style = s } label: {
-                                    Text(s.label).font(.subheadline.weight(.semibold))
-                                        .padding(.horizontal, 12).padding(.vertical, 8)
-                                        .background(settings.style == s ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
-                                        .foregroundStyle(settings.style == s ? Color.white : Color.primary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    HStack {
-                        Text("Size")
-                        Slider(value: $settings.size, in: 30...110)
-                    }
-                    Stepper("Up to \(settings.maxWords) words at a time", value: $settings.maxWords, in: 1...12)
-                    Picker("Language", selection: $settings.language) {
-                        ForEach(Self.languages, id: \.self) { id in
-                            Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(id)
-                        }
-                    }
-                    Picker("Second language", selection: $settings.secondLanguage) {
-                        Text("None").tag(String?.none)
-                        ForEach(Self.languages.filter { $0 != settings.language }, id: \.self) { id in
-                            Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(Optional(id))
-                        }
-                    }
-                }
+                CaptionOptionSections(settings: $settings)
                 .disabled(progress != nil)
 
                 Section {
@@ -528,7 +565,7 @@ struct CaptionsSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                         if project.hasCaptions {
-                            Button { project.restyleCaptions(settings); save(); dismiss() } label: {
+                            Button { project.restyleCaptions(settings); dismiss() } label: {
                                 Label("Apply Style to Captions", systemImage: "paintbrush")
                             }
                             Button(role: .destructive) { project.removeCaptions(); dismiss() } label: {
@@ -536,6 +573,13 @@ struct CaptionsSheet: View {
                             }
                         }
                     }
+                    Button {
+                        CaptionSettings.defaults = settings
+                        savedDefault = true
+                    } label: {
+                        Label(savedDefault ? "Saved as Default" : "Save as Default", systemImage: savedDefault ? "checkmark" : "star")
+                    }
+                    .disabled(settings == CaptionSettings.defaults)
                     if let error { Text(error).foregroundStyle(.red).font(.footnote) }
                 } footer: {
                     Text("Captions are made from the speech in your clips and voiceovers (music is left out). Each caption is a normal text item: tap it on the timeline to fix a word or move it. With a second language, every phrase is heard in both and gets the one the phone is surest of, so a song can switch between, say, French and English. Singing is harder to recognize than speech, so check the words.")
@@ -547,14 +591,6 @@ struct CaptionsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { task?.cancel(); dismiss() } }
             }
             .interactiveDismissDisabled(progress != nil)
-            .onAppear {
-                if let s = try? JSONDecoder().decode(CaptionSettings.self, from: stored) { settings = s }
-                if let second = settings.secondLanguage, !Self.languages.contains(second) { settings.secondLanguage = nil }
-                if !Self.languages.contains(settings.language) {
-                    settings.language = Self.languages.first { $0.hasPrefix(Locale.current.language.languageCode?.identifier ?? "en") }
-                        ?? Self.languages.first ?? "en-US"
-                }
-            }
         }
     }
 
@@ -580,12 +616,9 @@ struct CaptionsSheet: View {
         .frame(height: 170)
     }
 
-    private func save() { stored = (try? JSONEncoder().encode(settings)) ?? Data() }
-
     private func generate() {
         error = nil
         progress = 0
-        save()
         let edit = project.edit, settings = settings
         task = Task { @MainActor in
             defer { progress = nil }
@@ -601,5 +634,42 @@ struct CaptionsSheet: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+    }
+}
+
+// MARK: - Settings
+
+/// Settings from the home screen: what new captions start with (languages, style, position…).
+struct SettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var captions = CaptionSettings.defaults
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                } header: {
+                    Text("Caption defaults")
+                } footer: {
+                    Text("Auto Captions starts with these every time. Changes you make in a project's Auto Captions apply to that project only, unless you tap Save as Default there.")
+                }
+                CaptionOptionSections(settings: $captions)
+                Section {
+                    Button("Reset Caption Defaults", role: .destructive) { captions = CaptionSettings.defaultsReset() }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onChange(of: captions) { _, new in CaptionSettings.defaults = new }
+        }
+    }
+}
+
+extension CaptionSettings {
+    /// Forgets the saved defaults: Minimal, lower third, English (US), no second language.
+    static func defaultsReset() -> CaptionSettings {
+        UserDefaults.standard.removeObject(forKey: "captionDefaults")
+        return defaults
     }
 }
