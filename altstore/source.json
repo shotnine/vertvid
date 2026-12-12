@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.3",
+          "buildVersion": "11",
+          "date": "2026-12-11",
+          "localizedDescription": "**Better auto captions**\n\n- On iOS 26 and later, captions use Apple's newer on-device speech model. It's much better with noise, accents and fast speech, and it hears the whole video at once, so nothing is cut off mid-sentence. Each language's model downloads once (internet needed the first time), then works offline.\n- New \"Second language\" option for videos that switch languages, such as songs in French and English. Each phrase is heard in both languages and gets the one the phone is surest of.\n- On older iOS, words that fell where the audio was split into pieces are no longer lost.\n\nSinging is harder to recognize than speech, so check the words. Every caption is a normal text item you can tap to fix.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.3/VertVid-1.6.3.ipa",
+          "size": 5011989,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.2",
           "buildVersion": "10",
           "date": "2026-12-11",
@@ -122,6 +131,16 @@
   ],
   "news": [
     {
+      "title": "Vertical Video Editor 1.6.3",
+      "identifier": "release-1.6.3",
+      "caption": "Better auto captions**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.3"
+    },
+    {
       "title": "Vertical Video Editor 1.6.2",
       "identifier": "release-1.6.2",
       "caption": "Crash fix**",
@@ -210,16 +229,6 @@
       "appID": "com.shotnine.vertvid",
       "notify": true,
       "url": "https://github.com/shotnine/vertvid/releases/tag/v1.0.1"
-    },
-    {
-      "title": "Vertical Video Editor 1.0.0",
-      "identifier": "release-1.0.0",
-      "caption": "First release**",
-      "date": "2026-12-11",
-      "tintColor": "#E8475A",
-      "appID": "com.shotnine.vertvid",
-      "notify": true,
-      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.0.0"
     }
   ]
 }
