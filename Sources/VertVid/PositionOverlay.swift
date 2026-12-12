@@ -3,7 +3,7 @@ import UIKit
 import VertVidCore
 
 /// Drawn over the preview while a clip is selected: shows where the clip sits on the canvas, and lets you
-/// drag it to move and pinch to zoom. Snaps to the centre and to the canvas edges.
+/// drag it to move, pinch to zoom and twist to turn it in quarter turns. Snaps to the centre and to the canvas edges.
 struct PositionOverlay: View {
     @ObservedObject var project: Project
     @ObservedObject var preview: PreviewModel
@@ -16,6 +16,9 @@ struct PositionOverlay: View {
     @State private var base: ClipLayout?
     @State private var dragging = false
     @State private var pinching = false
+    @State private var rotating = false
+    /// Quarter turns when the twist began.
+    @State private var baseTurns: Int?
     @State private var snappedX = false
     @State private var snappedY = false
     @State private var showHint = true
@@ -33,7 +36,7 @@ struct PositionOverlay: View {
                               width: canvas.w * scale, height: canvas.h * scale)
             let clip = project[index]
             let f = Layout.frame(natural: clip.natural2, preferred: clip.preferred2, layout: clip.layout, canvas: canvas)
-            let active = dragging || pinching
+            let active = dragging || pinching || rotating
 
             ZStack(alignment: .topLeading) {
                 Color.clear.contentShape(Rectangle())
@@ -52,7 +55,7 @@ struct PositionOverlay: View {
                         .offset(x: rect.minX, y: rect.midY)
                 }
                 if showHint {
-                    Text("Drag to move · pinch to zoom")
+                    Text("Drag to move · pinch to zoom · twist to rotate")
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -78,6 +81,14 @@ struct PositionOverlay: View {
                     }
                     .onEnded { _ in pinching = false; end() }
             )
+            .simultaneousGesture(
+                RotateGesture(minimumAngleDelta: .degrees(6))
+                    .onChanged { v in
+                        begin(); rotating = true
+                        twist(v.rotation.degrees)
+                    }
+                    .onEnded { _ in rotating = false; baseTurns = nil; end() }
+            )
             .onTapGesture { preview.togglePlay() }
         }
         .task {
@@ -98,7 +109,7 @@ struct PositionOverlay: View {
     }
 
     private func end() {
-        guard !dragging, !pinching else { return }
+        guard !dragging, !pinching, !rotating else { return }
         base = nil
         snappedX = false; snappedY = false
         project.interacting = false
@@ -122,6 +133,7 @@ struct PositionOverlay: View {
         snappedY = hitY && abs(sy) < 1e-9
         l.offsetX = x
         l.offsetY = y
+        l.quarterTurns = current.quarterTurns   // a twist may be turning it at the same time
         project[index].layout = l
     }
 
@@ -132,7 +144,19 @@ struct PositionOverlay: View {
         if abs(z - 1) < 0.03 { z = 1 } // snap back to exact fit/fill
         l.auto = false
         l.zoom = z
+        l.quarterTurns = project[index].layout.quarterTurns   // a twist may be turning it at the same time
         project[index].layout = l
+    }
+
+    /// Turns the clip a quarter turn each time the twist passes 45°, 135°… either way.
+    private func twist(_ degrees: Double) {
+        guard project.has(index) else { return }
+        if baseTurns == nil { baseTurns = project[index].layout.quarterTurns }
+        let steps = Int((degrees / 90).rounded())
+        let turns = (((baseTurns ?? 0) + steps) % 4 + 4) % 4
+        guard turns != project[index].layout.quarterTurns else { return }
+        project[index].layout.quarterTurns = turns
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     /// Snaps `v` to the nearest target within reach.
