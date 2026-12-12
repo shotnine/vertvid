@@ -433,7 +433,11 @@ final class Project: ObservableObject {
     @Published var frameRate: FrameRateChoice = .auto { didSet { scheduleSave() } }
     @Published var importing = 0
     @Published var error: String?
-    @Published var selection: Selection?
+    @Published var selection: Selection? {
+        didSet { if case let .text(id)? = selection { lastTextID = id } }
+    }
+    /// The text worked on most recently (added or selected), for "Text Like Last".
+    private(set) var lastTextID: UUID?
 
     let id: UUID
     @Published var name: String { didSet { scheduleSave() } }
@@ -716,6 +720,28 @@ final class Project: ObservableObject {
         let total = max(edit.totalDuration, 0.5)
         t.start = min(max(time, 0), max(total - 0.5, 0))
         t.length = min(3, total - t.start)
+        t.lane = freeLane(edit.texts.map { ($0.start, $0.end, $0.lane) }, from: t.start, to: t.end)
+        edit.texts.append(t)
+        selection = .text(t.id)
+        return t
+    }
+
+    /// The text "Text Like Last" copies: the one worked on most recently, else the one closest
+    /// before `time` on the timeline, else the last one.
+    func styleSource(before time: Double) -> TextItem? {
+        if let id = lastTextID, let t = edit.texts.first(where: { $0.id == id }) { return t }
+        return edit.texts.filter { $0.start <= time }.max { $0.start < $1.start } ?? edit.texts.last
+    }
+
+    /// A new text at `time` with the look, position, size, animations and length of `source`.
+    func addText(like source: TextItem, at time: Double) -> TextItem {
+        var t = source
+        t.id = UUID()
+        t.text = "Your text"
+        t.caption = false
+        let total = max(edit.totalDuration, 0.5)
+        t.start = min(max(time, 0), max(total - 0.5, 0))
+        t.length = min(source.length, total - t.start)
         t.lane = freeLane(edit.texts.map { ($0.start, $0.end, $0.lane) }, from: t.start, to: t.end)
         edit.texts.append(t)
         selection = .text(t.id)

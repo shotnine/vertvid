@@ -287,6 +287,13 @@ struct ContentView: View {
             let t = project.addText(at: preview.time)
             editingText = EditTarget(id: t.id)
         }
+        if let source = project.styleSource(before: preview.time) {
+            Tool("Text Like Last", "textformat.alt") {
+                preview.pause()
+                let t = project.addText(like: source, at: preview.time)
+                editingText = EditTarget(id: t.id)
+            }
+        }
         Tool("Captions", "captions.bubble", tint: project.hasCaptions ? .accentColor : nil) {
             preview.pause()
             showCaptions = true
@@ -479,6 +486,11 @@ struct ContentView: View {
             project.edit.texts[i].centerY = 0.5
         }
         Tool("Duplicate", "plus.square.on.square") { project.duplicateText(item) }
+        Tool("Add Like This", "text.badge.plus") {
+            preview.pause()
+            let t = project.addText(like: item, at: preview.time)
+            editingText = EditTarget(id: t.id)
+        }
         Tool("Delete", "trash", tint: .red) { project.removeText(item.id) }
     }
 
