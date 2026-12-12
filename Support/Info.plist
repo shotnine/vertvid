@@ -7,13 +7,17 @@
 	<key>CFBundleName</key>
 	<string>VertVid</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.6.5</string>
+	<string>1.7.1</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>15</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>VertVid lets you pick a song from your music library to sing along to.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>VertVid films you singing along to a song.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VertVid records voiceovers for your videos.</string>
+	<string>VertVid records your singing and voiceovers for your videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>VertVid saves your exported videos to Photos.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

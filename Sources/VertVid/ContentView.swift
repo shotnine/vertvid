@@ -15,13 +15,16 @@ enum FileImport: Identifiable {
 struct ContentView: View {
     @StateObject private var project: Project
     let onClose: () -> Void
+    /// Set for a new take from Sing: captions start as soon as the editor opens. Cleared once shown.
+    @State private var autoCaptions: CaptionSettings?
     @Environment(\.scenePhase) private var scenePhase
     @State private var renaming = false
     @State private var newName = ""
     @State private var restored = false
 
-    init(projectID: UUID, onClose: @escaping () -> Void) {
+    init(projectID: UUID, autoCaptions: CaptionSettings? = nil, onClose: @escaping () -> Void) {
         _project = StateObject(wrappedValue: Project(id: projectID))
+        _autoCaptions = State(initialValue: autoCaptions)
         self.onClose = onClose
     }
     @StateObject private var preview = PreviewModel()
@@ -67,7 +70,7 @@ struct ContentView: View {
                 .toolbar { toolbar }
                 .modifier(SheetsModifier(project: project, preview: preview, adjusting: $adjusting, looks: $looks,
                                          editingText: $editingText, editingAudio: $editingAudio,
-                                         transitionCut: $transitionCut, showVoiceover: $showVoiceover, showCaptions: $showCaptions,
+                                         transitionCut: $transitionCut, showVoiceover: $showVoiceover, showCaptions: $showCaptions, autoCaptions: $autoCaptions,
                                          showExport: $showExport, showShape: $showShape, showReorder: $showReorder))
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,
@@ -88,6 +91,12 @@ struct ContentView: View {
             if old == 0, new > 0 { fitZoom() }
         }
         .onAppear { restore() }
+        .task {
+            guard autoCaptions != nil else { return }
+            // Let the editor slide in first: a sheet shown mid-transition can get lost.
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            showCaptions = true
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { remember() } }
         .alert("Rename project", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -643,6 +652,7 @@ struct SheetsModifier: ViewModifier {
     @Binding var transitionCut: CutTarget?
     @Binding var showVoiceover: Bool
     @Binding var showCaptions: Bool
+    @Binding var autoCaptions: CaptionSettings?
     @Binding var showExport: Bool
     @Binding var showShape: Bool
     @Binding var showReorder: Bool
@@ -657,7 +667,9 @@ struct SheetsModifier: ViewModifier {
             .sheet(isPresented: $showVoiceover) {
                 VoiceoverPanel(project: project, preview: preview).presentationDetents([.height(320)])
             }
-            .sheet(isPresented: $showCaptions) { CaptionsSheet(project: project).presentationDetents([.large]) }
+            .sheet(isPresented: $showCaptions, onDismiss: { autoCaptions = nil }) {
+                CaptionsSheet(project: project, autoStart: autoCaptions).presentationDetents([.large])
+            }
             .sheet(isPresented: $showExport) { ExportView(project: project) }
             .sheet(isPresented: $showShape) { ShapeSheet(project: project).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $showReorder) { ReorderSheet(project: project) }

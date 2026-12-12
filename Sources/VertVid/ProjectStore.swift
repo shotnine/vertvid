@@ -102,6 +102,14 @@ final class ProjectStore: ObservableObject {
         return id
     }
 
+    /// A new project from a Sing take.
+    func create(name: String, edit: EditSettings) -> UUID {
+        let id = UUID()
+        Self.save(SavedProject(id: id, name: name, created: Date(), modified: Date(), edit: edit))
+        reload()
+        return id
+    }
+
     func open(_ id: UUID) { openID = id }
 
     /// Back to the list. Empty projects aren't kept.
@@ -143,6 +151,7 @@ final class ProjectStore: ObservableObject {
 
 struct HomeView: View {
     @ObservedObject var store: ProjectStore
+    let onSing: () -> Void
     @State private var renaming: ProjectSummary?
     @State private var newName = ""
     @State private var deleting: ProjectSummary?
@@ -154,24 +163,15 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Button { store.open(store.create()) } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "plus").font(.title2.weight(.bold))
-                                .frame(width: 52, height: 52)
-                                .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("New Project").font(.headline)
-                                Text("Join, trim and edit videos").font(.subheadline).opacity(0.85)
-                            }
-                            Spacer()
+                    VStack(spacing: 12) {
+                        startCard("New Project", "Join, trim and edit videos", icon: "plus",
+                                  colors: [Color(red: 1, green: 0.48, blue: 0.27), Color(red: 0.88, green: 0.2, blue: 0.42)]) {
+                            store.open(store.create())
                         }
-                        .foregroundStyle(.white)
-                        .padding(14)
-                        .background(LinearGradient(colors: [Color(red: 1, green: 0.48, blue: 0.27), Color(red: 0.88, green: 0.2, blue: 0.42)],
-                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                                    in: RoundedRectangle(cornerRadius: 16))
+                        startCard("Sing", "Play a song while you film yourself", icon: "music.mic",
+                                  colors: [Color(red: 0.48, green: 0.36, blue: 0.95), Color(red: 0.2, green: 0.5, blue: 0.95)],
+                                  action: onSing)
                     }
-                    .buttonStyle(.plain)
 
                     if store.projects.isEmpty {
                         VStack(spacing: 8) {
@@ -225,6 +225,29 @@ struct HomeView: View {
     }
 }
 
+extension HomeView {
+    fileprivate func startCard(_ title: String, _ subtitle: String, icon: String, colors: [Color],
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.title2.weight(.bold))
+                    .frame(width: 52, height: 52)
+                    .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.subheadline).opacity(0.85)
+                }
+                Spacer()
+            }
+            .foregroundStyle(.white)
+            .padding(14)
+            .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct ProjectCard: View {
     let project: ProjectSummary
 
@@ -255,18 +278,30 @@ struct ProjectCard: View {
 /// Shows the project list, or the editor for the open project.
 struct RootView: View {
     @StateObject private var store = ProjectStore()
+    @State private var singing = false
+    /// A finished take, opened once the camera screen is gone.
+    @State private var take: SungTake?
+    @State private var autoCaptions: CaptionSettings?
 
     var body: some View {
         Group {
             if let id = store.openID {
-                ContentView(projectID: id) { store.close() }
+                ContentView(projectID: id, autoCaptions: autoCaptions) { autoCaptions = nil; store.close() }
                     .id(id)
                     .transition(.move(edge: .trailing))
             } else {
-                HomeView(store: store)
+                HomeView(store: store) { singing = true }
                     .transition(.move(edge: .leading))
             }
         }
         .animation(.easeInOut(duration: 0.25), value: store.openID)
+        .fullScreenCover(isPresented: $singing, onDismiss: {
+            guard let t = take else { store.cleanMedia(); return } // a song picked but not used
+            take = nil
+            autoCaptions = t.captions
+            store.open(store.create(name: t.name, edit: t.edit))
+        }) {
+            SingView { take = $0 }
+        }
     }
 }

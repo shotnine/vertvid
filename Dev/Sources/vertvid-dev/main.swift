@@ -184,5 +184,29 @@ do {
     check(near(AudioEnvelope.gain(at: 9, length: 10, fadeIn: 1, fadeOut: 2), 0.5), "fade out halfway")
 }
 
+// Sing mode: lining the song up with the take.
+do {
+    let p = SingMath.place(firstFrame: 100, songStarted: 100.4, songFrom: 30, songDuration: 200, takeLength: 60)!
+    check(near(p.start, 0.4) && near(p.sourceStart, 30) && near(p.length, 59.6), "song starts just after the first frame")
+    let early = SingMath.place(firstFrame: 100, songStarted: 100.1, songFrom: 30, songDuration: 200, takeLength: 60, nudge: -0.3)!
+    check(near(early.start, 0) && near(early.sourceStart, 30.2) && near(early.length, 60), "nudged before the take: skips into the song")
+    let ends = SingMath.place(firstFrame: 0, songStarted: 1, songFrom: 190, songDuration: 200, takeLength: 60)!
+    check(near(ends.length, 10), "song runs out before the take ends")
+    check(SingMath.place(firstFrame: 0, songStarted: 5, songFrom: 0, songDuration: 200, takeLength: 4) == nil, "take stopped before the song")
+}
+
+// Captions joined into phrases for translation.
+do {
+    func line(_ t: String, _ s: Double, _ e: Double) -> TimedLine { TimedLine(text: t, start: s, end: e) }
+    let g = CaptionPhrases.group([line("je ne regrette", 0, 1), line("rien.", 1, 1.5), line("no regrets", 1.6, 2.5), line("at all", 4, 5)])
+    check(g.map(\.text) == ["je ne regrette rien.", "no regrets", "at all"], "phrases end at sentences and pauses: \(g.map(\.text))")
+    let l = CaptionPhrases.group([line("Non, rien", 0, 1), line("de rien", 1, 2), line("Non, je ne", 2, 3), line("regrette rien", 3, 4)],
+                                 script: ["Non, rien de rien", "Non, je ne regrette rien"])
+    check(l.map(\.text) == ["Non, rien de rien", "Non, je ne regrette rien"] && near(l[1].start, 2), "phrases follow lyric lines")
+    check(CaptionPhrases.target(phrase: "fr", chosen: "en", sung: ["en-US", "fr-CA"]) == "en", "French line to English")
+    check(CaptionPhrases.target(phrase: "en", chosen: "en", sung: ["en-US", "fr-CA"]) == "fr-CA", "English line to the other sung language")
+    check(CaptionPhrases.target(phrase: "en", chosen: "en-GB", sung: ["en-US"]) == nil, "nothing to translate")
+}
+
 print(failures == 0 ? "\nAll checks passed" : "\n\(failures) failed")
 exit(failures == 0 ? 0 : 1)

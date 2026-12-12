@@ -244,6 +244,8 @@ struct TextItem: Identifiable, Equatable, Codable {
     var lane = 0
     /// Made by Auto Captions (so they can be restyled or replaced together).
     var caption = false
+    /// The translated line under an auto caption (`caption` is true as well).
+    var translation = false
 
     var end: Double { start + length }
 
@@ -739,6 +741,7 @@ final class Project: ObservableObject {
         t.id = UUID()
         t.text = "Your text"
         t.caption = false
+        t.translation = false
         let total = max(edit.totalDuration, 0.5)
         t.start = min(max(time, 0), max(total - 0.5, 0))
         t.length = min(source.length, total - t.start)
@@ -985,6 +988,7 @@ extension TextItem {
         animOut = c.value(.animOut, d.animOut)
         lane = c.value(.lane, 0)
         caption = c.value(.caption, false)
+        translation = c.value(.translation, false)
     }
 }
 

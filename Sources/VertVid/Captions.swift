@@ -84,6 +84,11 @@ struct CaptionSettings: Codable, Equatable {
     var language = "en-US"
     /// Optional second language, for videos that switch (e.g. songs in French and English).
     var secondLanguage: String?
+    /// Optional translated line under the captions (iOS 18 and later).
+    var translateTo: String?
+
+    /// The languages being sung or spoken, without repeats.
+    var sung: [String] { locales.map(\.identifier) }
 
     var locales: [Locale] {
         [language, secondLanguage].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
@@ -175,8 +180,8 @@ struct CaptionOptionSections: View {
                     Text(Locale.current.localizedString(forIdentifier: id) ?? id).tag(Optional(id))
                 }
             }
+            TranslationPicker(selection: $settings.translateTo)
         }
-
     }
 }
 
@@ -219,6 +224,8 @@ enum Captioner {
         var e = edit
         e.audio.removeAll { $0.kind == .music }
         e.silentAudio = false
+        // Listen at full level, however quiet the clips are in the mix.
+        for i in e.clips.indices where e.clips[i].volume > 0 { e.clips[i].volume = 1 }
         let composed = try await Composer.build(e, canvas: e.canvas(.source), frameRate: 30)
         guard !(try await composed.composition.loadTracks(withMediaType: .audio)).isEmpty else { throw CaptionError.noSound }
         let total = composed.duration.seconds
@@ -530,11 +537,12 @@ extension Project {
 
     /// Changes the look and position of existing auto captions.
     func restyleCaptions(_ settings: CaptionSettings) {
-        for i in edit.texts.indices where edit.texts[i].caption {
+        for i in edit.texts.indices where edit.texts[i].caption && !edit.texts[i].translation {
             edit.texts[i].centerX = 0.5
             edit.texts[i].centerY = settings.position.centerY
             settings.style.apply(to: &edit.texts[i], size: settings.size)
         }
+        placeTranslations()
     }
 
     func removeCaptions() {
@@ -547,7 +555,11 @@ extension Project {
 
 struct CaptionsSheet: View {
     @ObservedObject var project: Project
+    /// Start captioning right away with these settings (a new take from Sing).
+    var autoStart: CaptionSettings?
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var translator = Translator()
+    @State private var started = false
     @State private var settings = CaptionSettings.defaults
     @State private var savedDefault = false
     @State private var script = ""
@@ -596,6 +608,16 @@ struct CaptionsSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                         if project.hasCaptions {
+                            if settings.translateTo != nil {
+                                Button { translateOnly() } label: {
+                                    Label(project.hasTranslation ? "Redo Translation" : "Translate These Captions", systemImage: "translate")
+                                }
+                            }
+                            if project.hasTranslation {
+                                Button { project.removeTranslations(); dismiss() } label: {
+                                    Label("Remove Translation", systemImage: "minus.circle")
+                                }
+                            }
                             Button { project.restyleCaptions(settings); dismiss() } label: {
                                 Label("Apply Style to Captions", systemImage: "paintbrush")
                             }
@@ -613,7 +635,7 @@ struct CaptionsSheet: View {
                     .disabled(settings == CaptionSettings.defaults)
                     if let error { Text(error).foregroundStyle(.red).font(.footnote) }
                 } footer: {
-                    Text("Captions are made from the speech in your clips and voiceovers (music is left out). Each caption is a normal text item: tap it on the timeline to fix a word or move it. With a second language, every phrase is heard in both and gets the one the phone is surest of, so a song can switch between, say, French and English. Singing is harder to recognize than speech, so check the words.")
+                    Text("Captions are made from the speech in your clips and voiceovers (music is left out). Each caption is a normal text item: tap it on the timeline to fix a word or move it. With a second language, every phrase is heard in both and gets the one the phone is surest of, so a song can switch between, say, French and English. Singing is harder to recognize than speech, so check the words. A translation adds a smaller line under the captions; lines already in that language are translated into your other language instead. Fix misheard words first, then use Redo Translation.")
                 }
             }
             .navigationTitle("Auto Captions")
@@ -622,7 +644,13 @@ struct CaptionsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { task?.cancel(); dismiss() } }
             }
             .interactiveDismissDisabled(progress != nil)
-            .onAppear { script = project.edit.captionScript }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                script = project.edit.captionScript
+                if let autoStart { settings = autoStart; generate() }
+            }
+            .modifier(TranslationHost(translator: translator))
         }
     }
 
@@ -666,12 +694,39 @@ struct CaptionsSheet: View {
                 let lines = aligned.isEmpty ? Captioner.group(words, maxWords: settings.maxWords)
                                             : LyricsAlign.captions(aligned, maxWords: settings.maxWords)
                 project.setCaptions(lines, settings: settings)
+                // The captions stay even if the translation fails.
+                try await translate(settings)
                 dismiss()
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+    }
+
+    /// Translates the captions as they are now, so fixed words and moved captions are kept.
+    private func translateOnly() {
+        error = nil
+        progress = 0
+        let settings = settings
+        task = Task { @MainActor in
+            defer { progress = nil }
+            do {
+                try await translate(settings)
+                dismiss()
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func translate(_ settings: CaptionSettings) async throws {
+        guard settings.translateTo != nil else { return }
+        progress = 0
+        progressText = "Translating…"
+        let lines = try await CaptionTranslator.translate(project.captionPhrases(), settings: settings, with: translator) { progress = $0 }
+        project.setTranslations(lines)
     }
 }
 
