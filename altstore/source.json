@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.2",
+          "buildVersion": "10",
+          "date": "2026-12-11",
+          "localizedDescription": "**Crash fix**\n\n- Fixed a crash when deleting a clip piece right after splitting. This happened when the piece was selected, for example dragging a just-split piece to Delete.\n- Fixed the same kind of crash when deleting a selected text, and when deleting a text from its edit panel.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.2/VertVid-1.6.2.ipa",
+          "size": 4926789,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.1",
           "buildVersion": "9",
           "date": "2026-12-11",
@@ -112,6 +121,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Vertical Video Editor 1.6.2",
+      "identifier": "release-1.6.2",
+      "caption": "Crash fix**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.2"
+    },
     {
       "title": "Vertical Video Editor 1.6.1",
       "identifier": "release-1.6.1",
