@@ -28,6 +28,15 @@
       },
       "versions": [
         {
+          "version": "1.6.5",
+          "buildVersion": "13",
+          "date": "2026-12-11",
+          "localizedDescription": "**Text Like Last**\n\n- New **Text Like Last** button: adds a text at the playhead with the same look, position, size, animations and length as the text you worked on last, then opens it so you can type. Handy for adding lyrics line by line.\n- With a text selected, **Add Like This** does the same from that text.",
+          "downloadURL": "https://github.com/shotnine/vertvid/releases/download/v1.6.5/VertVid-1.6.5.ipa",
+          "size": 5116341,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.4",
           "buildVersion": "12",
           "date": "2026-12-11",
@@ -140,6 +149,16 @@
   ],
   "news": [
     {
+      "title": "Vertical Video Editor 1.6.5",
+      "identifier": "release-1.6.5",
+      "caption": "Text Like Last**",
+      "date": "2026-12-11",
+      "tintColor": "#E8475A",
+      "appID": "com.shotnine.vertvid",
+      "notify": true,
+      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.6.5"
+    },
+    {
       "title": "Vertical Video Editor 1.6.4",
       "identifier": "release-1.6.4",
       "caption": "Captions from your lyrics, caption defaults, twist to rotate**",
@@ -228,16 +247,6 @@
       "appID": "com.shotnine.vertvid",
       "notify": true,
       "url": "https://github.com/shotnine/vertvid/releases/tag/v1.2.0"
-    },
-    {
-      "title": "Vertical Video Editor 1.1.0",
-      "identifier": "release-1.1.0",
-      "caption": "New: an iMovie-style timeline editor**",
-      "date": "2026-12-11",
-      "tintColor": "#E8475A",
-      "appID": "com.shotnine.vertvid",
-      "notify": true,
-      "url": "https://github.com/shotnine/vertvid/releases/tag/v1.1.0"
     }
   ]
 }
