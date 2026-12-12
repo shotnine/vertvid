@@ -203,10 +203,11 @@ struct ContentView: View {
 
     @ViewBuilder private func previewOverlay(canvas: Size2) -> some View {
         if let ref = project.selectedClipRef {
-            PositionOverlay(project: project, preview: preview, index: ref, canvas: canvas)
+            PositionOverlay(project: project, preview: preview, clipID: project[ref].id, canvas: canvas)
         } else if let i = project.selectedTextIndex {
-            TextOverlay(project: project, preview: preview, index: i, canvas: canvas) {
-                editingText = EditTarget(id: project.edit.texts[i].id)
+            let id = project.edit.texts[i].id
+            TextOverlay(project: project, preview: preview, textID: id, canvas: canvas) {
+                editingText = EditTarget(id: id)
             }
         } else {
             PreviewTapLayer(project: project, preview: preview, canvas: canvas)

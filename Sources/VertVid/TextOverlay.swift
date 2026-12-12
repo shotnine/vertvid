@@ -60,7 +60,10 @@ struct PreviewTapLayer: View {
 struct TextOverlay: View {
     @ObservedObject var project: Project
     @ObservedObject var preview: PreviewModel
-    let index: Int
+    let textID: UUID
+    /// Looked up by id each time: the text may have been deleted since this view was made.
+    private var index: Int { project.edit.texts.firstIndex { $0.id == textID } ?? -1 }
+    private var exists: Bool { project.edit.texts.indices.contains(index) }
     let canvas: Size2
     var onEdit: () -> Void
 
@@ -72,6 +75,10 @@ struct TextOverlay: View {
     @State private var snapY = false
 
     var body: some View {
+        if exists { overlay }
+    }
+
+    private var overlay: some View {
         GeometryReader { geo in
             let fit = CanvasFit(size: geo.size, canvas: canvas)
             let item = project.edit.texts[index]
@@ -114,8 +121,8 @@ struct TextOverlay: View {
                         snapX = nx; snapY = ny
                         if nx { x = 0.5 }
                         if ny { y = 0.5 }
-                        project.edit.texts[index].centerX = min(max(x, -0.2), 1.2)
-                        project.edit.texts[index].centerY = min(max(y, -0.2), 1.2)
+                        if exists { project.edit.texts[index].centerX = min(max(x, -0.2), 1.2) }
+                        if exists { project.edit.texts[index].centerY = min(max(y, -0.2), 1.2) }
                     }
                     .onEnded { _ in dragging = false; end() }
             )
@@ -124,7 +131,7 @@ struct TextOverlay: View {
                     .onChanged { v in
                         begin(); pinching = true
                         guard let b = base else { return }
-                        project.edit.texts[index].scale = min(max(b.scale * v.magnification, 0.15), 8)
+                        if exists { project.edit.texts[index].scale = min(max(b.scale * v.magnification, 0.15), 8) }
                     }
                     .onEnded { _ in pinching = false; end() }
             )
@@ -136,7 +143,7 @@ struct TextOverlay: View {
                         var a = b.rotation + v.rotation.radians
                         // Snap to upright and right angles.
                         for target in [0.0, .pi / 2, -.pi / 2, .pi, -.pi] where abs(a - target) < 0.07 { a = target }
-                        project.edit.texts[index].rotation = a
+                        if exists { project.edit.texts[index].rotation = a }
                     }
                     .onEnded { _ in rotating = false; end() }
             )

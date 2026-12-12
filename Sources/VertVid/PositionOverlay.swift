@@ -7,7 +7,9 @@ import VertVidCore
 struct PositionOverlay: View {
     @ObservedObject var project: Project
     @ObservedObject var preview: PreviewModel
-    let index: ClipRef
+    let clipID: UUID
+    /// Looked up by id each time: the clip may have moved or been deleted since this view was made.
+    private var index: ClipRef { project.ref(for: clipID) ?? .main(-1) }
     /// Full-size output canvas.
     let canvas: Size2
 
@@ -21,6 +23,10 @@ struct PositionOverlay: View {
     private let snapDistance = 0.015 // of the canvas
 
     var body: some View {
+        if project.has(index) { overlay }
+    }
+
+    private var overlay: some View {
         GeometryReader { geo in
             let scale = min(geo.size.width / canvas.w, geo.size.height / canvas.h)
             let rect = CGRect(x: (geo.size.width - canvas.w * scale) / 2, y: (geo.size.height - canvas.h * scale) / 2,

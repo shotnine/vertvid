@@ -137,7 +137,7 @@ struct TextEditorSheet: View {
     private var index: Int? { project.edit.texts.firstIndex { $0.id == id } }
 
     private func binding<T>(_ kp: WritableKeyPath<TextItem, T>) -> Binding<T> {
-        Binding(get: { project.edit.texts[index!][keyPath: kp] },
+        Binding(get: { index.map { project.edit.texts[$0][keyPath: kp] } ?? TextItem()[keyPath: kp] },
                 set: { v in if let i = index { project.edit.texts[i][keyPath: kp] = v } })
     }
 
