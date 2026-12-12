@@ -4,7 +4,7 @@ A small, free, open-source video joiner and editor for iPhone. It was made for v
 
 - **Timeline editing like iMovie**: a filmstrip timeline with a playhead in the middle and lanes for text and audio. Drag to scrub, pinch to zoom, tap to select, drag yellow edges to trim, drag text and music bars to move them.
 - **Swipe down through the playhead to split** the clip there. Sideways drags always scroll. **Touch and hold, then drag** any clip, layer, text or audio bar to move it (a yellow outline shows where it lands): reorder clips, change lanes, turn clips into layers, or drop on **Delete** or **Cancel**.
-- **Auto captions** from the speech in your video (on-device where supported), with preset positions (top, middle, lower third, bottom), styles, size and words per caption. Every caption is a normal text item you can fix.
+- **Auto captions** from the speech in your video, on the phone (iOS 26 and later use Apple's newer speech model, which hears the whole video at once and copes far better with noise, accents and fast speech), with preset positions (top, middle, lower third, bottom), styles, size and words per caption. Every caption is a normal text item you can fix.
 - **Video layers**: put clips on layers above the main video for picture-in-picture (corner presets), split screen (top/bottom/left/right) or cutaways, with opacity, position, trim, speed, volume and looks. Move clips between layers and the main video.
 - **Multiple text and audio lanes**: drag a selected bar up or down to change its lane.
 - Split, duplicate, delete and reorder clips. **Speed** (0.25× to 4×, sound keeps its pitch), **volume** and **mute** for each clip.

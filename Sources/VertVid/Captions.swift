@@ -89,55 +89,83 @@ struct CaptionSettings: Codable, Equatable {
 struct SpokenWord { let text: String; let start: Double; let end: Double }
 
 enum CaptionError: LocalizedError {
-    case notAllowed, unavailable, noSound, noSpeech
+    case notAllowed, unavailable, noSound, noSpeech, modelDownload
     var errorDescription: String? {
         switch self {
         case .notAllowed: return "VertVid isn't allowed to use speech recognition. Turn it on in Settings → VertVid."
         case .unavailable: return "Speech recognition isn't available for this language right now. Check your internet connection or pick another language."
         case .noSound: return "This project has no sound to caption. Check that the original sound is on and the clips aren't muted."
         case .noSpeech: return "No speech was found in the video."
+        case .modelDownload: return "The speech model for this language couldn't be downloaded. Connect to the internet and try again (it's only needed once)."
         }
     }
 }
 
 enum Captioner {
-    /// Pieces short enough for the speech recognizer.
+    /// Pieces short enough for the older speech recognizer (it stops after about a minute).
     static let chunk = 50.0
+    /// The older recognizer's pieces overlap by this much, so a word on a cut is heard whole once.
+    static let overlap = 2.0
 
-    static func transcribe(_ edit: EditSettings, locale: Locale, progress: @escaping @MainActor (Double) -> Void) async throws -> [SpokenWord] {
-        let status = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
-        guard status == .authorized else { throw CaptionError.notAllowed }
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else { throw CaptionError.unavailable }
+    /// Status text while working ("Listening…", "Downloading the speech model…").
+    typealias Progress = @MainActor (Double, String) -> Void
 
+    static func transcribe(_ edit: EditSettings, locale: Locale, progress: @escaping Progress) async throws -> [SpokenWord] {
         // Speech only: leave out music.
         var e = edit
         e.audio.removeAll { $0.kind == .music }
         e.silentAudio = false
         let composed = try await Composer.build(e, canvas: e.canvas(.source), frameRate: 30)
         guard !(try await composed.composition.loadTracks(withMediaType: .audio)).isEmpty else { throw CaptionError.noSound }
-
         let total = composed.duration.seconds
+
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Captions", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
         var words: [SpokenWord] = []
+        if #available(iOS 26, *), let modern = await ModernCaptioner.locale(for: locale) {
+            // Apple's newer on-device speech model: far better with accents, noise and fast speech,
+            // and it hears the whole video at once (no cuts mid-sentence).
+            await progress(0, "Preparing the sound…")
+            let url = dir.appendingPathComponent("all.m4a")
+            try await exportAudio(composed, from: 0, to: total, url: url)
+            words = try await ModernCaptioner.transcribe(url, locale: modern, total: total, progress: progress)
+        } else {
+            words = try await legacyTranscribe(composed, total: total, locale: locale, dir: dir, progress: progress)
+        }
+        guard !words.isEmpty else { throw CaptionError.noSpeech }
+        return words
+    }
+
+    /// iOS 17–25 (or a language the newer model lacks): SFSpeechRecognizer on overlapping pieces.
+    private static func legacyTranscribe(_ composed: Composed, total: Double, locale: Locale, dir: URL,
+                                         progress: @escaping Progress) async throws -> [SpokenWord] {
+        let status = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        guard status == .authorized else { throw CaptionError.notAllowed }
+        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else { throw CaptionError.unavailable }
+
+        var words: [SpokenWord] = []
         var from = 0.0
         var n = 0
         while from < total - 0.05 {
             try Task.checkCancellation()
+            // Each piece starts `overlap` early. Words are kept by where they start: the earlier piece
+            // keeps those before the midpoint of the overlap, this one the rest.
+            let start = max(0, from - overlap)
             let to = min(from + chunk, total)
+            let keepFrom = n == 0 ? 0 : from - overlap / 2
+            let keepTo = to >= total ? Double.infinity : to - overlap / 2
             let url = dir.appendingPathComponent("part\(n).m4a")
-            try await exportAudio(composed, from: from, to: to, url: url)
-            words += try await recognize(url, recognizer: recognizer).map {
-                SpokenWord(text: $0.text, start: $0.start + from, end: $0.end + from)
-            }
+            try await exportAudio(composed, from: start, to: to, url: url)
+            words += try await recognize(url, recognizer: recognizer)
+                .map { SpokenWord(text: $0.text, start: $0.start + start, end: $0.end + start) }
+                .filter { $0.start >= keepFrom && $0.start < keepTo }
             n += 1
             from = to
-            await progress(from / total)
+            await progress(from / total, "Listening…")
         }
-        guard !words.isEmpty else { throw CaptionError.noSpeech }
         return words
     }
 
@@ -206,6 +234,82 @@ enum Captioner {
     }
 }
 
+// MARK: - iOS 26 speech model
+
+@available(iOS 26, *)
+enum ModernCaptioner {
+    /// The newer model's version of this language, or nil if it doesn't have it (or the phone can't run it).
+    static func locale(for locale: Locale) async -> Locale? {
+        guard SpeechTranscriber.isAvailable else { return nil }
+        return await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+    }
+
+    static func transcribe(_ url: URL, locale: Locale, total: Double, progress: @escaping Captioner.Progress) async throws -> [SpokenWord] {
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+                                            attributeOptions: [.audioTimeRange])
+        // The model for a language is downloaded once, then works offline.
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            await progress(0, "Downloading the speech model…")
+            do { try await request.downloadAndInstall() } catch { throw CaptionError.modelDownload }
+        }
+        try Task.checkCancellation()
+        await progress(0, "Listening…")
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let file = try AVAudioFile(forReading: url)
+        let collect = Task { () throws -> [SpokenWord] in
+            var words: [SpokenWord] = []
+            for try await result in transcriber.results {
+                words += Self.words(in: result.text)
+                let done = result.range.end.seconds
+                if done.isFinite, total > 0 { await progress(min(done / total, 1), "Listening…") }
+            }
+            return words
+        }
+        do {
+            if let last = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: last)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } catch {
+            collect.cancel()
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
+        return try await withTaskCancellationHandler {
+            try await collect.value
+        } onCancel: {
+            collect.cancel()
+        }
+    }
+
+    /// Words with their times from a result's text. A piece without its own time (punctuation)
+    /// joins the word before it; a timed piece holding several words shares its time between them.
+    static func words(in text: AttributedString) -> [SpokenWord] {
+        var out: [SpokenWord] = []
+        for run in text.runs {
+            let piece = String(text[run.range].characters)
+            let parts = piece.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard !parts.isEmpty else { continue }
+            guard let r = run.audioTimeRange, r.start.seconds.isFinite, r.end.seconds.isFinite else {
+                if !out.isEmpty {
+                    let last = out.removeLast()
+                    let glue = piece.first?.isWhitespace == true ? " " : ""
+                    out.append(SpokenWord(text: last.text + glue + parts.joined(separator: " "), start: last.start, end: last.end))
+                }
+                continue
+            }
+            let start = r.start.seconds, end = max(r.end.seconds, start)
+            let step = (end - start) / Double(parts.count)
+            for (i, p) in parts.enumerated() {
+                out.append(SpokenWord(text: p, start: start + step * Double(i), end: start + step * Double(i + 1)))
+            }
+        }
+        return out
+    }
+}
+
 extension Project {
     var hasCaptions: Bool { edit.texts.contains { $0.caption } }
 
@@ -251,6 +355,7 @@ struct CaptionsSheet: View {
     @AppStorage("captionSettings") private var stored = Data()
     @State private var settings = CaptionSettings()
     @State private var progress: Double?
+    @State private var progressText = "Listening…"
     @State private var error: String?
     @State private var task: Task<Void, Never>?
 
@@ -313,7 +418,7 @@ struct CaptionsSheet: View {
 
                 Section {
                     if let progress {
-                        ProgressView(value: progress) { Text("Listening… \(Int(progress * 100))%") }
+                        ProgressView(value: progress) { Text("\(progressText) \(Int(progress * 100))%") }
                         Button("Cancel", role: .destructive) { task?.cancel() }
                     } else {
                         Button { generate() } label: {
@@ -382,8 +487,9 @@ struct CaptionsSheet: View {
         task = Task { @MainActor in
             defer { progress = nil }
             do {
-                let words = try await Captioner.transcribe(edit, locale: Locale(identifier: settings.language)) { p in
+                let words = try await Captioner.transcribe(edit, locale: Locale(identifier: settings.language)) { p, text in
                     progress = p
+                    progressText = text
                 }
                 project.setCaptions(Captioner.group(words, maxWords: settings.maxWords), settings: settings)
                 dismiss()
