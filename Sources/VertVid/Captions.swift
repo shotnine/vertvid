@@ -212,7 +212,9 @@ enum Captioner {
     /// Status text while working ("Listening…", "Downloading the speech model…").
     typealias Progress = @MainActor (Double, String) -> Void
 
-    static func transcribe(_ edit: EditSettings, locales: [Locale], progress: @escaping Progress) async throws -> [SpokenWord] {
+    /// `hints`: lines of the lyrics or script, so the recognizer listens for those words.
+    static func transcribe(_ edit: EditSettings, locales: [Locale], hints: [String] = [],
+                           progress: @escaping Progress) async throws -> [SpokenWord] {
         // Speech only: leave out music.
         var e = edit
         e.audio.removeAll { $0.kind == .music }
@@ -234,11 +236,11 @@ enum Captioner {
             await progress(0, "Preparing the sound…")
             let url = dir.appendingPathComponent("all.m4a")
             try await exportAudio(composed, from: 0, to: total, url: url)
-            heard = try await ModernCaptioner.transcribe(url, locales: modern, total: total, progress: progress)
+            heard = try await ModernCaptioner.transcribe(url, locales: modern, total: total, hints: hints, progress: progress)
         } else {
             for (i, locale) in locales.enumerated() {
                 let share = 1 / Double(locales.count)
-                heard.append(try await legacyTranscribe(composed, total: total, locale: locale, dir: dir) { p, text in
+                heard.append(try await legacyTranscribe(composed, total: total, locale: locale, hints: hints, dir: dir) { p, text in
                     progress((Double(i) + p) * share, text)
                 })
             }
@@ -307,7 +309,7 @@ enum Captioner {
     }
 
     /// iOS 17–25 (or a language the newer model lacks): SFSpeechRecognizer on overlapping pieces.
-    private static func legacyTranscribe(_ composed: Composed, total: Double, locale: Locale, dir: URL,
+    private static func legacyTranscribe(_ composed: Composed, total: Double, locale: Locale, hints: [String], dir: URL,
                                          progress: @escaping Progress) async throws -> [SpokenWord] {
         let status = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
         guard status == .authorized else { throw CaptionError.notAllowed }
@@ -326,7 +328,7 @@ enum Captioner {
             let keepTo = to >= total ? Double.infinity : to - overlap / 2
             let url = dir.appendingPathComponent("part\(n).m4a")
             try await exportAudio(composed, from: start, to: to, url: url)
-            words += try await recognize(url, recognizer: recognizer)
+            words += try await recognize(url, recognizer: recognizer, hints: hints)
                 .map { SpokenWord(text: $0.text, start: $0.start + start, end: $0.end + start, confidence: $0.confidence) }
                 .filter { $0.start >= keepFrom && $0.start < keepTo }
             n += 1
@@ -349,8 +351,10 @@ enum Captioner {
         if s.status != .completed { throw s.error ?? CaptionError.noSound }
     }
 
-    private static func recognize(_ url: URL, recognizer: SFSpeechRecognizer) async throws -> [SpokenWord] {
+    private static func recognize(_ url: URL, recognizer: SFSpeechRecognizer, hints: [String]) async throws -> [SpokenWord] {
         let request = SFSpeechURLRecognitionRequest(url: url)
+        // Apple suggests at most 100 phrases.
+        request.contextualStrings = Array(hints.prefix(100))
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
         request.taskHint = .dictation
@@ -419,7 +423,8 @@ enum ModernCaptioner {
     }
 
     /// One transcript per language. All languages listen to the same pass over the sound.
-    static func transcribe(_ url: URL, locales: [Locale], total: Double, progress: @escaping Captioner.Progress) async throws -> [[SpokenWord]] {
+    static func transcribe(_ url: URL, locales: [Locale], total: Double, hints: [String],
+                           progress: @escaping Captioner.Progress) async throws -> [[SpokenWord]] {
         let transcribers = locales.map {
             SpeechTranscriber(locale: $0, transcriptionOptions: [], reportingOptions: [],
                               attributeOptions: [.audioTimeRange, .transcriptionConfidence])
@@ -433,6 +438,12 @@ enum ModernCaptioner {
         await progress(0, "Listening…")
 
         let analyzer = SpeechAnalyzer(modules: transcribers)
+        if !hints.isEmpty {
+            // Lyrics or script: the model listens for these words and names.
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = hints
+            try await analyzer.setContext(context)
+        }
         let file = try AVAudioFile(forReading: url)
         let collectors = transcribers.enumerated().map { i, transcriber in
             Task { () throws -> [SpokenWord] in
@@ -539,6 +550,7 @@ struct CaptionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings = CaptionSettings.defaults
     @State private var savedDefault = false
+    @State private var script = ""
     @State private var progress: Double?
     @State private var progressText = "Listening…"
     @State private var error: String?
@@ -553,6 +565,25 @@ struct CaptionsSheet: View {
                         .listRowInsets(EdgeInsets())
                 }
                 CaptionOptionSections(settings: $settings)
+                Section {
+                    TextEditor(text: $script)
+                        .frame(minHeight: 110)
+                        .font(.callout)
+                        .overlay(alignment: .topLeading) {
+                            if script.isEmpty {
+                                Text("Paste the lyrics or script here (optional)")
+                                    .font(.callout).foregroundStyle(.tertiary)
+                                    .padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                            }
+                        }
+                    if !script.isEmpty {
+                        Button("Clear Lyrics", role: .destructive) { script = "" }
+                    }
+                } header: {
+                    Text("Lyrics or script")
+                } footer: {
+                    Text("Captions then use these exact words, timed to when they're sung, with a new caption at each line. The phone also listens for these words. Lines that aren't in the video are left out. The lyrics are kept with this project.")
+                }
                 .disabled(progress != nil)
 
                 Section {
@@ -591,6 +622,7 @@ struct CaptionsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { task?.cancel(); dismiss() } }
             }
             .interactiveDismissDisabled(progress != nil)
+            .onAppear { script = project.edit.captionScript }
         }
     }
 
@@ -619,15 +651,21 @@ struct CaptionsSheet: View {
     private func generate() {
         error = nil
         progress = 0
-        let edit = project.edit, settings = settings
+        project.edit.captionScript = script
+        let edit = project.edit, settings = settings, script = script
+        let hints = script.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         task = Task { @MainActor in
             defer { progress = nil }
             do {
-                let words = try await Captioner.transcribe(edit, locales: settings.locales) { p, text in
+                let words = try await Captioner.transcribe(edit, locales: settings.locales, hints: hints) { p, text in
                     progress = p
                     progressText = text
                 }
-                project.setCaptions(Captioner.group(words, maxWords: settings.maxWords), settings: settings)
+                let aligned = hints.isEmpty ? [] : LyricsAlign.align(script: script, heard: words)
+                let lines = aligned.isEmpty ? Captioner.group(words, maxWords: settings.maxWords)
+                                            : LyricsAlign.captions(aligned, maxWords: settings.maxWords)
+                project.setCaptions(lines, settings: settings)
                 dismiss()
             } catch is CancellationError {
             } catch {

@@ -355,6 +355,8 @@ struct EditSettings: Equatable, Codable {
     /// Add a silent sound track when the video would otherwise have none (App Store previews need one).
     var silentAudio = false
     var background: RGBA = .black
+    /// Lyrics or script pasted in Auto Captions: captions follow its words and lines.
+    var captionScript = ""
 
     /// The same edit with everything that the compositor can change in place stripped out (framing, looks, text,
     /// bar colour). When only those change, the preview re-renders instead of rebuilding the timeline.
@@ -382,6 +384,7 @@ struct EditSettings: Equatable, Codable {
         }
         e.texts = []
         e.background = .black
+        e.captionScript = ""
         return e
     }
 
@@ -989,5 +992,6 @@ extension EditSettings {
         removeAudio = c.value(.removeAudio, false)
         silentAudio = c.value(.silentAudio, false)
         background = c.value(.background, .black)
+        captionScript = c.value(.captionScript, "")
     }
 }
