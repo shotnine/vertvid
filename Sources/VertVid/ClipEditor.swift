@@ -92,6 +92,21 @@ struct ClipEditor: View {
                 }
             }
 
+            if clip.hasAudio && !clip.muted {
+                Section {
+                    VoiceFXControls(fx: Binding(get: { clip.voiceFX }, set: { project[i].voiceFX = $0; seek = .keep })) {
+                        if let l = await MixLevels.measure(clip.url, from: clip.start, length: clip.end - clip.start) {
+                            project[i].voiceFX.gain = Loudness.voiceGain(level: l)
+                            seek = .keep
+                        }
+                    }
+                } header: {
+                    Text("Voice")
+                } footer: {
+                    Text("For singing and talking: cleans up rumble and harsh “s” sounds, evens out loud and soft parts, adds clarity and reverb so the voice sits naturally with music.")
+                }
+            }
+
             Section {
                 Picker("Speed", selection: Binding(get: { clip.speed }, set: { project[i].speed = $0; seek = .start })) {
                     ForEach([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { Text(speedLabel($0)).tag($0) }

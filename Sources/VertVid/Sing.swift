@@ -33,10 +33,12 @@ struct Take {
     /// The mic heard the song from the speaker.
     var bleed: Bool
 
-    func edit(voice: Double, songLevel: Double, nudge: Double, lyrics: String) -> EditSettings {
+    func edit(voice: Double, songLevel: Double, nudge: Double, lyrics: String,
+              voiceFX: VoiceFX = VoiceFX(), songFX: SongFX = SongFX()) -> EditSettings {
         var e = EditSettings()
         var c = clip
         c.volume = Float(voice)
+        c.voiceFX = voiceFX
         e.clips = [c]
         e.captionScript = lyrics
         if var s = song, let p = SingMath.place(firstFrame: firstFrame, songStarted: songStarted, songFrom: songFrom,
@@ -45,6 +47,7 @@ struct Take {
             s.sourceStart = p.sourceStart
             s.length = p.length
             s.volume = Float(songLevel)
+            s.songFX = songFX
             e.audio = [s]
         }
         return e
@@ -679,6 +682,13 @@ private struct TakeReview: View {
     @State private var song: Double
     @AppStorage("singNudge") private var nudge = 0.0
     @State private var confirmRetake = false
+    @State private var voiceFX = VoiceFX.cover
+    @State private var songFX = SongFX.cover
+    @State private var panel = MixPanel.levels
+    @State private var balancing = false
+    @State private var balanced = false
+
+    private enum MixPanel: String, CaseIterable { case levels = "Levels", voice = "Voice", song = "Song" }
 
     init(take: Take, lyrics: String, captioned: Bool, onRetake: @escaping () -> Void, onUse: @escaping (EditSettings) -> Void) {
         self.take = take; self.lyrics = lyrics; self.captioned = captioned; self.onRetake = onRetake; self.onUse = onUse
@@ -686,7 +696,9 @@ private struct TakeReview: View {
         _song = State(initialValue: take.bleed ? 0 : 0.6)
     }
 
-    private var edit: EditSettings { take.edit(voice: voice, songLevel: song, nudge: nudge, lyrics: lyrics) }
+    private var edit: EditSettings {
+        take.edit(voice: voice, songLevel: song, nudge: nudge, lyrics: lyrics, voiceFX: voiceFX, songFX: songFX)
+    }
 
     var body: some View {
         let edit = edit
@@ -707,15 +719,20 @@ private struct TakeReview: View {
                        in: 0...max(preview.duration, 0.1))
                 Text(formatClock(preview.time)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             }
-            if take.song != nil {
-                level("Voice", $voice, 0...1, "\(Int((voice * 100).rounded()))%")
-                level("Song", $song, 0...1, "\(Int((song * 100).rounded()))%")
-                level("Song timing", $nudge, -0.4...0.4, nudge == 0 ? "0 ms" : String(format: "%+d ms", Int((nudge * 1000).rounded())), step: 0.01)
-                Text(take.bleed
-                     ? "The mic already picked the song up from the speaker, so it starts at 0% here. Raise it if you want more of it."
-                     : "If the song sounds late, move Song timing left. If it's early, move it right. It's remembered for your next take.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            Picker("Mix", selection: $panel) {
+                ForEach(take.song == nil ? [MixPanel.levels, .voice] : MixPanel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.segmented)
+            Group {
+                switch panel {
+                case .levels: levels
+                case .voice: VoiceFXControls(fx: $voiceFX) { await balance() }
+                case .song:
+                    SongFXControls(fx: $songFX)
+                    Text(SongFXControls.vocalCutNote).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 12) {
                 Button { confirmRetake = true } label: { Text("Retake").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
@@ -732,10 +749,46 @@ private struct TakeReview: View {
             guard !Task.isCancelled else { return }
             await preview.rebuild(edit, canvas: small, seek: .keep)
         }
+        .task { await balance() }
         .onDisappear { preview.pause() }
         .confirmationDialog("Delete this take and sing again?", isPresented: $confirmRetake, titleVisibility: .visible) {
             Button("Delete and Retake", role: .destructive) { preview.pause(); onRetake() }
         }
+    }
+
+    @ViewBuilder private var levels: some View {
+        level("Voice", $voice, 0...1, "\(Int((voice * 100).rounded()))%")
+        if take.song != nil {
+            level("Song", $song, 0...1, "\(Int((song * 100).rounded()))%")
+            level("Song timing", $nudge, -0.4...0.4, nudge == 0 ? "0 ms" : String(format: "%+d ms", Int((nudge * 1000).rounded())), step: 0.01)
+        }
+        HStack {
+            Button { Task { await balance() } } label: { Label("Balance", systemImage: "dial.medium") }
+                .buttonStyle(.bordered).disabled(balancing)
+            if balancing { ProgressView() }
+        }
+        Text(balanced && take.song != nil && !take.bleed
+             ? "Balance sets your voice to a steady level and the song a little under it. If the song sounds late, move Song timing left. If it's early, move it right."
+             : take.bleed
+             ? "The mic already picked the song up from the speaker, so it starts at 0% here. Raise it if you want more of it."
+             : "If the song sounds late, move Song timing left. If it's early, move it right. It's remembered for your next take.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    /// Measures the voice and the song and sets their levels so the voice sits just on top.
+    private func balance() async {
+        guard !balancing else { return }
+        balancing = true
+        defer { balancing = false }
+        let c = take.clip
+        if let v = await MixLevels.measure(c.url, from: c.start, length: c.end - c.start) {
+            voiceFX.gain = Loudness.voiceGain(level: v)
+            voice = 1
+        }
+        if !take.bleed, let s = edit.audio.first, let l = await MixLevels.measure(s.url, from: s.sourceStart, length: s.length) {
+            song = Loudness.songVolume(level: l)
+        }
+        balanced = true
     }
 
     private func level(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ text: String, step: Double = 0.01) -> some View {

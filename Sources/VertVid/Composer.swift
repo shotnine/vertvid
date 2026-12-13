@@ -62,6 +62,7 @@ enum Composer {
         var clipAudio: [AVMutableCompositionTrack?] = [nil, nil]
         var mixParams: [AVMutableAudioMixInputParameters] = []
         var clipParams: [AVMutableAudioMixInputParameters?] = [nil, nil]
+        var voiceSegments: [[(start: Double, end: Double, fx: VoiceFX)]] = [[], []]
         var placed: [PlacedClip] = []
 
         for (i, clip) in clips.enumerated() {
@@ -106,6 +107,7 @@ enum Composer {
                         if length != range.duration {
                             audio.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
                         }
+                        voiceSegments[slot].append((at.seconds, (at + length).seconds, clip.voiceFX))
                         // Crossfade with neighbours during transitions.
                         let v = min(max(clip.volume, 0), 1)
                         if pl.overlapIn > 0 {
@@ -124,6 +126,8 @@ enum Composer {
             placed.append(PlacedClip(id: clip.id, trackID: video.trackID, start: pl.start, length: length.seconds,
                                      overlapIn: pl.overlapIn, overlapOut: pl.overlapOut))
         }
+
+        for slot in 0..<2 { clipParams[slot]?.audioTapProcessor = MixTap.voice(voiceSegments[slot]) }
 
         let videoEnd = comp.duration
         let total = videoEnd.seconds
@@ -161,6 +165,7 @@ enum Composer {
                     }
                     let p = AVMutableAudioMixInputParameters(track: audio)
                     p.setVolume(min(max(ov.volume, 0), 1), at: .zero)
+                    p.audioTapProcessor = MixTap.voice([(0, .infinity, ov.voiceFX)])
                     mixParams.append(p)
                 }
             }
@@ -190,6 +195,7 @@ enum Composer {
                 pos = 0
             }
             let p = AVMutableAudioMixInputParameters(track: track)
+            p.audioTapProcessor = item.kind == .voice ? MixTap.voice([(0, .infinity, item.voiceFX)]) : MixTap.song(item.songFX)
             let v = min(max(item.volume, 0), 1)
             let fi = min(item.fadeIn, L / 2), fo = min(item.fadeOut, L / 2)
             if fi > 0 {

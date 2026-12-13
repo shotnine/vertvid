@@ -419,6 +419,24 @@ struct AudioSheet: View {
                     Section("Volume") {
                         Slider(value: Binding(get: { Double(item.volume) }, set: { project.edit.audio[i].volume = Float($0) }), in: 0...1)
                     }
+                    if item.kind == .voice {
+                        Section {
+                            VoiceFXControls(fx: Binding(get: { item.voiceFX }, set: { project.edit.audio[i].voiceFX = $0 })) {
+                                if let l = await MixLevels.measure(item.url, from: item.sourceStart, length: item.length) {
+                                    project.edit.audio[i].voiceFX.gain = Loudness.voiceGain(level: l)
+                                }
+                            }
+                        } header: { Text("Voice") }
+                    } else {
+                        Section {
+                            SongFXControls(fx: Binding(get: { item.songFX }, set: { project.edit.audio[i].songFX = $0 }))
+                            Button("Balance Under the Video's Voice") { Task { await balanceSong(i) } }
+                        } header: {
+                            Text("Room for a voice")
+                        } footer: {
+                            Text(SongFXControls.vocalCutNote)
+                        }
+                    }
                     Section("Fades") {
                         stepperRow("Fade in", value: item.fadeIn) { project.edit.audio[i].fadeIn = $0 }
                         stepperRow("Fade out", value: item.fadeOut) { project.edit.audio[i].fadeOut = $0 }
@@ -452,6 +470,24 @@ struct AudioSheet: View {
                 }
             }
         }
+    }
+
+    /// Sets the song a few dB under the voice in the video (as it will sound, polish included).
+    private func balanceSong(_ i: Int) async {
+        let item = project.edit.audio[i]
+        guard let clip = project.edit.clips.first(where: { $0.hasAudio && !$0.muted && $0.volume > 0 }),
+              let song = await MixLevels.measure(item.url, from: item.sourceStart, length: item.length) else {
+            project.error = "There's no voice in the video to balance against."
+            return
+        }
+        var voice = Loudness.voiceTarget
+        if !clip.voiceFX.on {
+            guard let v = await MixLevels.measure(clip.url, from: clip.start, length: clip.end - clip.start) else { return }
+            voice = v
+        }
+        voice += 20 * log10(Double(max(clip.volume, 0.01)))
+        guard i < project.edit.audio.count, project.edit.audio[i].id == item.id else { return }
+        project.edit.audio[i].volume = Float(Loudness.songVolume(level: song, voice: voice))
     }
 
     private func row(_ t: String, _ v: String) -> some View {

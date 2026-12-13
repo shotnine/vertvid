@@ -208,5 +208,74 @@ do {
     check(CaptionPhrases.target(phrase: "en", chosen: "en-GB", sung: ["en-US"]) == nil, "nothing to translate")
 }
 
+// Cover mix processing.
+do {
+    let rate = 48000.0
+    func run(_ p: MixProcessor, _ l: inout [Float], _ r: inout [Float]) {
+        l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in
+            var i = 0
+            while i < lp.count { // tap-sized blocks
+                let n = min(1024, lp.count - i)
+                p.process([lp.baseAddress! + i, rp.baseAddress! + i], frames: n)
+                i += n
+            }
+        } }
+    }
+    func rms(_ x: ArraySlice<Float>) -> Double { sqrt(x.reduce(0.0) { $0 + Double($1 * $1) } / Double(max(x.count, 1))) }
+    func db(_ x: Double) -> Double { 20 * log10(max(x, 1e-12)) }
+    func tone(_ hz: Double, _ amp: Float, _ secs: Double) -> [Float] {
+        (0..<Int(secs * rate)).map { amp * Float(sin(2 * Double.pi * hz * Double($0) / rate)) }
+    }
+
+    // A quiet phone vocal (−32 dBFS-ish, 440 Hz) with a loud line in the middle, then silence.
+    var v = tone(440, 0.035, 1) + tone(440, 0.35, 0.25) + tone(440, 0.035, 1.25) + [Float](repeating: 0, count: Int(rate))
+    var w = v
+    let level = Loudness.level(windowRMS: stride(from: 0, to: v.count - 2400, by: 2400).map { Float(rms(v[$0..<$0 + 2400])) })!
+    var fx = VoiceFX.cover
+    fx.gain = Loudness.voiceGain(level: level)
+    run(VoiceChain(rate: rate, channels: 2, fx: fx), &v, &w)
+    check(!v.contains { !$0.isFinite }, "voice chain output is finite")
+    check(v.map(abs).max()! <= 0.9, "limiter keeps peaks under −1 dBFS (\(v.map(abs).max()!))")
+    let soft = db(rms(v[Int(0.5 * rate)..<Int(0.9 * rate)])), loud = db(rms(v[Int(1.1 * rate)..<Int(1.22 * rate)]))
+    check(loud - soft < 14, "compressor narrows the 20 dB jump to \(Int(loud - soft)) dB")
+    check(soft > -32, "quiet singing is brought up (\(Int(soft)) dBFS)")
+    let tail = rms(v[Int(2.6 * rate)..<Int(2.9 * rate)])
+    let late = db(rms(v[Int(2.0 * rate)..<Int(2.4 * rate)]))
+    check(db(tail) - late > -24 && db(tail) - late < -6, "reverb tail \(Int(db(tail) - late)) dB under the voice after it stops")
+    check(v[Int(2.6 * rate)..<Int(3.0 * rate)] != w[Int(2.6 * rate)..<Int(3.0 * rate)], "reverb is stereo")
+    var off = tone(440, 0.1, 0.2), off2 = off
+    let before = off
+    run(VoiceChain(rate: rate, channels: 2, fx: VoiceFX()), &off, &off2)
+    check(off == before, "polish off leaves the voice untouched")
+
+    // Song: a centred "singer" at 1 kHz is cut; a centred bass at 60 Hz and a wide guitar stay.
+    let n = Int(rate)
+    let voiceC = tone(1000, 0.3, 1), bass = tone(60, 0.3, 1), wide = tone(1500, 0.3, 1)
+    func measure(_ src: [Float], _ ofL: [Float], _ ofR: [Float]) -> Double { db(rms(ofL[n / 2..<n])) - db(rms(src[n / 2..<n])) }
+    var sf = SongFX(); sf.vocalCut = 1
+    var l = voiceC, r = voiceC
+    run(SongChain(rate: rate, channels: 2, fx: sf), &l, &r)
+    check(measure(voiceC, l, r) < -12, "centre vocal lowered by \(Int(-measure(voiceC, l, r))) dB")
+    l = bass; r = bass
+    run(SongChain(rate: rate, channels: 2, fx: sf), &l, &r)
+    check(measure(bass, l, r) > -2.5, "centre bass kept (\(String(format: "%.1f", measure(bass, l, r))) dB)")
+    l = wide; r = wide.map { -$0 }
+    run(SongChain(rate: rate, channels: 2, fx: sf), &l, &r)
+    check(abs(measure(wide, l, r)) < 0.5, "wide (side) parts kept")
+    // Speed: a minute of stereo 48 kHz through the full chain.
+    var bl = tone(220, 0.1, 60), br = bl
+    let chain = VoiceChain(rate: rate, channels: 2, fx: fx)
+    let t0 = Date()
+    run(chain, &bl, &br)
+    let took = Date().timeIntervalSince(t0)
+    var sl = tone(220, 0.1, 60), sr = sl
+    var songAll = SongFX(); songAll.vocalCut = 1; songAll.makeRoom = 1
+    let t2 = Date(); run(SongChain(rate: rate, channels: 2, fx: songAll), &sl, &sr)
+    let songTook = Date().timeIntervalSince(t2)
+    check(songTook < 2, "a minute of song processed in \(String(format: "%.2f", songTook)) s")
+    check(took < 2, "a minute of voice processed in \(String(format: "%.2f", took)) s (\(Int(60 / took))× real time)")
+    check(abs(Loudness.songVolume(level: -9) - 0.3) < 0.03, "a loud master sits about 4.5 dB under the voice")
+}
+
 print(failures == 0 ? "\nAll checks passed" : "\n\(failures) failed")
 exit(failures == 0 ? 0 : 1)

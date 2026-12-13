@@ -116,6 +116,8 @@ struct Clip: Identifiable, Equatable, Codable {
     var opacity: Double = 1
     /// Layer clips: only show inside this part of the frame (fractions of the canvas), e.g. half for split screen.
     var box: CanvasBox?
+    /// Vocal polish for this clip's sound (a singing take's mic).
+    var voiceFX = VoiceFX()
 
     var url: URL { Media.url(fileName) }
     /// Layer clips: where it ends on the timeline.
@@ -296,6 +298,9 @@ struct AudioItem: Identifiable, Equatable, Codable {
     var loop = false
     /// Row on the timeline.
     var lane = 0
+    /// Voiceovers: vocal polish. Songs: room for the voice.
+    var voiceFX = VoiceFX()
+    var songFX = SongFX()
 
     var url: URL { Media.url(fileName) }
     var end: Double { start + length }
@@ -960,6 +965,7 @@ extension Clip {
         lane = c.value(.lane, 0)
         opacity = c.value(.opacity, 1)
         box = c.value(.box, nil as CanvasBox?)
+        voiceFX = c.value(.voiceFX, VoiceFX())
     }
 }
 
@@ -1008,6 +1014,8 @@ extension AudioItem {
         fadeOut = c.value(.fadeOut, 0)
         loop = c.value(.loop, false)
         lane = c.value(.lane, 0)
+        voiceFX = c.value(.voiceFX, VoiceFX())
+        songFX = c.value(.songFX, SongFX())
     }
 }
 
