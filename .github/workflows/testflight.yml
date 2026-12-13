@@ -1,0 +1,66 @@
+name: TestFlight
+
+on:
+  push:
+    branches: [main]
+    paths: ["Sources/**", "Support/**", "AppStore/**", ".github/workflows/testflight.yml"]
+  pull_request:
+    paths: ["Sources/**", "Support/**", "AppStore/**"]
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to App Store Connect (TestFlight)"
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: xcode-27   # GitHub image with Xcode 27 (iOS 27 SDK, required for uploads from April 2027)
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate --spec AppStore/project.yml
+      - name: Read version
+        run: |
+          echo "VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Support/Info.plist)" >> "$GITHUB_ENV"
+          echo "BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Support/Info.plist)" >> "$GITHUB_ENV"
+      - name: Build (unsigned compile check)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload) }}
+        run: |
+          status=0
+          xcodebuild build -project AppStore/VertVid.xcodeproj -scheme VertVid \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" > build.log 2>&1 || status=$?
+          tail -40 build.log
+          echo "---- errors ----"
+          grep -E ": (error|fatal error):" build.log | sort -u | head -50 || true
+          exit $status
+
+      - name: Archive and upload to App Store Connect
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload }}
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -o pipefail
+          for v in TEAM_ID KEY_ID ISSUER_ID KEY_P8; do
+            [ -n "${!v}" ] || { echo "::error::Missing secret for $v"; exit 1; }
+          done
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$KEY_P8" > "$KEY_PATH"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
+          xcodebuild archive -project AppStore/VertVid.xcodeproj -scheme VertVid \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/VertVid.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
+          # The archive is built unsigned: signing it here made Apple issue a new development
+          # certificate on every run (the runner keeps none), until the account hit its limit.
+          # The export below signs with Xcode's cloud-managed distribution certificate instead.
+          /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" AppStore/ExportOptions.plist
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/VertVid.xcarchive" \
+            -exportOptionsPlist AppStore/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -40
+          rm -f "$KEY_PATH"
