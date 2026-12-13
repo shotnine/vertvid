@@ -407,7 +407,6 @@ struct SingView: View {
     @State private var lyrics = ""
     @State private var showLyrics = false
     @State private var showCaptions = false
-    @State private var showFiles = false
     @State private var showPhotos = false
     @State private var showLibrary = false
     @State private var videoItem: PhotosPickerItem?
@@ -435,12 +434,6 @@ struct SingView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             model.close()
-        }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.songFiles) { result in
-            switch result {
-            case let .success(url): Task { await model.useSong(file: url) }
-            case let .failure(e): model.error = e.localizedDescription
-            }
         }
         .photosPicker(isPresented: $showPhotos, selection: $videoItem, matching: .videos, preferredItemEncoding: .current)
         .onChange(of: videoItem) { _, item in
@@ -554,7 +547,7 @@ struct SingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Menu {
-                    Button { showFiles = true } label: { Label("Song from Files", systemImage: "folder") }
+                    Button { FilePicker.present(types: UTType.songFiles) { urls in Task { await model.useSong(file: urls[0]) } } } label: { Label("Song from Files", systemImage: "folder") }
                     Button { openLibrary() } label: { Label("From Music Library", systemImage: "music.note.list") }
                     Button { showPhotos = true } label: { Label("Sound from a Video", systemImage: "film") }
                     Button { model.use(.otherApp) } label: { Label("Playing in Another App", systemImage: "apps.iphone") }

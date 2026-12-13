@@ -35,9 +35,6 @@ struct ContentView: View {
     @State private var soundtrackItem: PhotosPickerItem?
     @State private var showPhotos = false
     @State private var showSoundtrackPicker = false
-    @State private var fileImport: FileImport?
-    /// Videos or layers: kept after the picker closes and clears `fileImport`.
-    @State private var videoImportKind: FileImport = .videos
     @State private var adjusting: EditTarget?
     @State private var looks: EditTarget?
     @State private var editingText: EditTarget?
@@ -51,14 +48,6 @@ struct ContentView: View {
     @State private var toast: String?
 
     private var clips: [Clip] { project.edit.clips }
-    // Two importers with fixed settings: SwiftUI keeps the content types a .fileImporter was first
-    // built with, so one importer with changing types showed music files greyed out.
-    private var videoImportShown: Binding<Bool> {
-        Binding(get: { fileImport == .videos || fileImport == .layers }, set: { if !$0 { fileImport = nil } })
-    }
-    private var musicImportShown: Binding<Bool> {
-        Binding(get: { fileImport == .music }, set: { if !$0 { fileImport = nil } })
-    }
     private var errorShown: Binding<Bool> {
         Binding(get: { project.error != nil }, set: { if !$0 { project.error = nil } })
     }
@@ -66,9 +55,6 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             content
-                .fileImporter(isPresented: musicImportShown, allowedContentTypes: UTType.songFiles) { result in
-                    handleImport(result.map { [$0] }, kind: .music)
-                }
                 .navigationTitle(project.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarTitleMenu {
@@ -90,9 +76,6 @@ struct ContentView: View {
                 await project.importFromPhotos(items, asOverlay: asLayer, at: at)
                 photoItems = []
             }
-        }
-        .fileImporter(isPresented: videoImportShown, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-            handleImport(result, kind: videoImportKind)
         }
         .onChange(of: clips.count) { old, new in
             // Zoom so a fresh project fills about one and a half screen widths.
@@ -146,17 +129,14 @@ struct ContentView: View {
         if clips.isEmpty { emptyState } else { editor }
     }
 
-    /// `fileImport` is already nil when the picker reports back, so each importer passes its own kind.
-    private func handleImport(_ result: Result<[URL], Error>, kind: FileImport) {
-        switch result {
-        case let .success(urls):
+    private func pickFiles(_ kind: FileImport) {
+        let music = kind == .music
+        FilePicker.present(types: music ? UTType.songFiles : [.movie], multiple: !music) { urls in
             let at = preview.time
             Task {
-                if kind == .music, let url = urls.first { await project.importMusic(url, at: at) }
+                if music, let url = urls.first { await project.importMusic(url, at: at) }
                 else { await project.importFromFiles(urls, asOverlay: kind == .layers, at: at) }
             }
-        case let .failure(err):
-            project.error = err.localizedDescription
         }
     }
 
@@ -292,11 +272,11 @@ struct ContentView: View {
         Menu {
             Section("Main video") {
                 Button { photosAsLayer = false; showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
-                Button { videoImportKind = .videos; fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
+                Button { pickFiles(.videos) } label: { Label("From Files", systemImage: "folder") }
             }
             Section("Layer at the playhead (picture in picture)") {
                 Button { photosAsLayer = true; showPhotos = true } label: { Label("Layer from Photos", systemImage: "square.2.layers.3d.top.filled") }
-                Button { videoImportKind = .layers; fileImport = .layers } label: { Label("Layer from Files", systemImage: "square.2.layers.3d") }
+                Button { pickFiles(.layers) } label: { Label("Layer from Files", systemImage: "square.2.layers.3d") }
             }
         } label: { ToolLabel(title: "Add Clip", icon: "plus.rectangle.on.rectangle") }
         Tool("Text", "textformat") {
@@ -316,7 +296,7 @@ struct ContentView: View {
             showCaptions = true
         }
         Menu {
-            Button { fileImport = .music } label: { Label("Music from Files", systemImage: "music.note") }
+            Button { pickFiles(.music) } label: { Label("Music from Files", systemImage: "music.note") }
             Button { showSoundtrackPicker = true } label: { Label("Sound from a Video", systemImage: "film") }
             Button { showVoiceover = true } label: { Label("Record Voiceover", systemImage: "mic") }
         } label: { ToolLabel(title: "Audio", icon: "music.note.list") }
@@ -596,7 +576,7 @@ struct ContentView: View {
                 Label("Choose from Photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
-            Button { videoImportKind = .videos; fileImport = .videos } label: {
+            Button { pickFiles(.videos) } label: {
                 Label("Choose from Files", systemImage: "folder").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large)
