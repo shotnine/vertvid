@@ -36,6 +36,8 @@ struct ContentView: View {
     @State private var showPhotos = false
     @State private var showSoundtrackPicker = false
     @State private var fileImport: FileImport?
+    /// Videos or layers: kept after the picker closes and clears `fileImport`.
+    @State private var videoImportKind: FileImport = .videos
     @State private var adjusting: EditTarget?
     @State private var looks: EditTarget?
     @State private var editingText: EditTarget?
@@ -65,7 +67,7 @@ struct ContentView: View {
         NavigationStack {
             content
                 .fileImporter(isPresented: musicImportShown, allowedContentTypes: UTType.songFiles) { result in
-                    handleImport(result.map { [$0] })
+                    handleImport(result.map { [$0] }, kind: .music)
                 }
                 .navigationTitle(project.name)
                 .navigationBarTitleDisplayMode(.inline)
@@ -90,7 +92,7 @@ struct ContentView: View {
             }
         }
         .fileImporter(isPresented: videoImportShown, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-            handleImport(result)
+            handleImport(result, kind: videoImportKind)
         }
         .onChange(of: clips.count) { old, new in
             // Zoom so a fresh project fills about one and a half screen widths.
@@ -144,8 +146,8 @@ struct ContentView: View {
         if clips.isEmpty { emptyState } else { editor }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
-        let kind = fileImport
+    /// `fileImport` is already nil when the picker reports back, so each importer passes its own kind.
+    private func handleImport(_ result: Result<[URL], Error>, kind: FileImport) {
         switch result {
         case let .success(urls):
             let at = preview.time
@@ -290,11 +292,11 @@ struct ContentView: View {
         Menu {
             Section("Main video") {
                 Button { photosAsLayer = false; showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
-                Button { fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
+                Button { videoImportKind = .videos; fileImport = .videos } label: { Label("From Files", systemImage: "folder") }
             }
             Section("Layer at the playhead (picture in picture)") {
                 Button { photosAsLayer = true; showPhotos = true } label: { Label("Layer from Photos", systemImage: "square.2.layers.3d.top.filled") }
-                Button { fileImport = .layers } label: { Label("Layer from Files", systemImage: "square.2.layers.3d") }
+                Button { videoImportKind = .layers; fileImport = .layers } label: { Label("Layer from Files", systemImage: "square.2.layers.3d") }
             }
         } label: { ToolLabel(title: "Add Clip", icon: "plus.rectangle.on.rectangle") }
         Tool("Text", "textformat") {
@@ -594,7 +596,7 @@ struct ContentView: View {
                 Label("Choose from Photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
-            Button { fileImport = .videos } label: {
+            Button { videoImportKind = .videos; fileImport = .videos } label: {
                 Label("Choose from Files", systemImage: "folder").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large)
