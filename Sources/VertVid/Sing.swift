@@ -3,6 +3,7 @@ import MediaPlayer
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VertVidCore
 
 /// What Sing hands to the editor.
@@ -435,7 +436,7 @@ struct SingView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             model.close()
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio]) { result in
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.songFiles) { result in
             switch result {
             case let .success(url): Task { await model.useSong(file: url) }
             case let .failure(e): model.error = e.localizedDescription

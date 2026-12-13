@@ -74,3 +74,15 @@ extension Project {
         }
     }
 }
+
+extension UTType {
+    /// Anything a song can come from: every audio type, plus videos (their soundtrack is used),
+    /// plus formats some file providers don't tag as audio.
+    static let songFiles: [UTType] = {
+        var types: [UTType] = [.audio, .mp3, .mpeg4Audio, .wav, .aiff, .audiovisualContent]
+        for ext in ["m4a", "aac", "caf", "flac", "alac", "ogg", "opus", "amr"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
+        }
+        return types
+    }()
+}

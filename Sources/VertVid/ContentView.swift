@@ -49,10 +49,13 @@ struct ContentView: View {
     @State private var toast: String?
 
     private var clips: [Clip] { project.edit.clips }
-    private var importTypes: [UTType] { fileImport == .music ? [.audio] : [.movie] }
-    private var importMany: Bool { fileImport != .music }
-    private var importShown: Binding<Bool> {
-        Binding(get: { fileImport != nil }, set: { if !$0 { fileImport = nil } })
+    // Two importers with fixed settings: SwiftUI keeps the content types a .fileImporter was first
+    // built with, so one importer with changing types showed music files greyed out.
+    private var videoImportShown: Binding<Bool> {
+        Binding(get: { fileImport == .videos || fileImport == .layers }, set: { if !$0 { fileImport = nil } })
+    }
+    private var musicImportShown: Binding<Bool> {
+        Binding(get: { fileImport == .music }, set: { if !$0 { fileImport = nil } })
     }
     private var errorShown: Binding<Bool> {
         Binding(get: { project.error != nil }, set: { if !$0 { project.error = nil } })
@@ -61,6 +64,9 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             content
+                .fileImporter(isPresented: musicImportShown, allowedContentTypes: UTType.songFiles) { result in
+                    handleImport(result.map { [$0] })
+                }
                 .navigationTitle(project.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarTitleMenu {
@@ -83,7 +89,7 @@ struct ContentView: View {
                 photoItems = []
             }
         }
-        .fileImporter(isPresented: importShown, allowedContentTypes: importTypes, allowsMultipleSelection: importMany) { result in
+        .fileImporter(isPresented: videoImportShown, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
             handleImport(result)
         }
         .onChange(of: clips.count) { old, new in
