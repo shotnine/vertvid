@@ -45,6 +45,7 @@ struct ContentView: View {
     @State private var showExport = false
     @State private var showShape = false
     @State private var showReorder = false
+    @State private var showMix = false
     @State private var toast: String?
 
     private var clips: [Clip] { project.edit.clips }
@@ -65,7 +66,7 @@ struct ContentView: View {
                 .modifier(SheetsModifier(project: project, preview: preview, adjusting: $adjusting, looks: $looks,
                                          editingText: $editingText, editingAudio: $editingAudio,
                                          transitionCut: $transitionCut, showVoiceover: $showVoiceover, showCaptions: $showCaptions, autoCaptions: $autoCaptions,
-                                         showExport: $showExport, showShape: $showShape, showReorder: $showReorder))
+                                         showExport: $showExport, showShape: $showShape, showReorder: $showReorder, showMix: $showMix))
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: nil,
                       selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current)
@@ -300,6 +301,9 @@ struct ContentView: View {
             Button { showSoundtrackPicker = true } label: { Label("Sound from a Video", systemImage: "film") }
             Button { showVoiceover = true } label: { Label("Record Voiceover", systemImage: "mic") }
         } label: { ToolLabel(title: "Audio", icon: "music.note.list") }
+        if clips.contains(where: \.hasAudio) || !project.edit.audio.isEmpty {
+            Tool("Mix", "slider.vertical.3") { preview.pause(); showMix = true }
+        }
         Tool("Transitions", "square.split.2x1") { openTransitionNearPlayhead() }
         Tool("Shape", "aspectratio") { showShape = true }
         Tool(project.edit.removeAudio ? "Sound Off" : "Sound On",
@@ -644,6 +648,7 @@ struct SheetsModifier: ViewModifier {
     @Binding var showExport: Bool
     @Binding var showShape: Bool
     @Binding var showReorder: Bool
+    @Binding var showMix: Bool
 
     func body(content: Content) -> some View {
         content
@@ -661,6 +666,7 @@ struct SheetsModifier: ViewModifier {
             .sheet(isPresented: $showExport) { ExportView(project: project) }
             .sheet(isPresented: $showShape) { ShapeSheet(project: project).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $showReorder) { ReorderSheet(project: project) }
+            .sheet(isPresented: $showMix) { MixSheet(project: project, preview: preview).presentationDetents([.medium, .large]) }
     }
 }
 
